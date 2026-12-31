@@ -1,0 +1,15 @@
+# Your progress, the downloads, and what is drawn from the installed game: none of it leaves this PC
+/data/
+
+# Made by Install
+/.venv/
+/.uv/
+*.lnk
+
+__pycache__/
+.pytest_cache/
+
+# Only on the author's PC
+/propuestas/
+/video/
+/.claude/

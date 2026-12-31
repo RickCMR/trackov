@@ -1,0 +1,37 @@
+/* Lights out: what changes besides the colours at the top of base.css. ------------------ */
+:where(:root[data-lights="off"]) [data-line] { --c: color-mix(in oklab, var(--hue) 78%, black); }
+:root[data-lights="off"] {
+  /* Traders are light on black paper too. */
+  & :is(.plate [data-line], .plate[data-line]) { --c: color-mix(in oklab, var(--hue) 78%, black); }
+
+  /* What you chose in the panel glows instead of turning to cream. */
+  & :is(.dest, .track-row, .order)[aria-current] { --on: var(--p); --c: var(--p); --sym: var(--r); --faded: #c6a898; background: var(--r); color: var(--p); }
+  & :is(.dest, .track-row, .order):not([aria-current]):hover { background: color-mix(in srgb, var(--p) 9%, transparent); }
+  & .track-row .track { background: color-mix(in srgb, var(--p) 16%, transparent); }
+  & .act:hover:not(:disabled) { background: color-mix(in oklab, var(--r) 80%, var(--p)); }
+  & .act.quiet:hover:not(:disabled) { background: var(--ink-rule); }
+  & :is(.note, .flag) { background: linear-gradient(90deg, var(--r) 14px, var(--lift) 14px); color: var(--p); }
+  & .flag { padding-left: 32px; }
+  & .wedge .cream { background: var(--r); }
+  & .plate { box-shadow: inset 0 0 0 1px var(--lime); }
+
+  /* Pictures come down with the rest. */
+  & .photo.ink img { filter: url(#print-chalk); }
+  & :is(.photo, .cartridge) { filter: brightness(.72) saturate(.85); }
+  & .item img { filter: brightness(.72) saturate(.85); }
+
+  & .badge { --p: #8f8570; }
+  & .poster .scene .back { --p: #2b2720; } & .poster .scene .who { --p: #a0957d; --r: #7a2316; } & .poster .frame { stroke: #4a4337; }
+  & .limb { fill: color-mix(in oklab, var(--chalk) 42%, var(--wall)); }
+
+  & .lift button[aria-pressed="true"] { background: var(--r); color: var(--p); }
+  & .how li::before { color: var(--alarm); }
+  & .finder { --ink: #6f6757; }
+
+  /* The wall: a red moon, and posters printed the other way round. */
+  & [data-page="raid"].bill-of .art { --p: #4d150d; }
+  & [data-page="quests"].bill-of .art, & [data-page="market"].bill-of .art { --k: #7a2316; }
+  & :is([data-page="stash"], [data-page="traders"]).bill-of { --p: #14181c; --k: #b3a78d; }
+  & [data-page="arms"].bill-of { background: #211e19; color: var(--p); }
+  & [data-page="arms"].bill-of .art { --p: #8f8570; }
+}

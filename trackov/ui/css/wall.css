@@ -1,0 +1,54 @@
+/* The wall: the start page is eight posters, one per section ------------------- */
+.page.wall { overflow: hidden; }
+.wall-grid { display: grid; grid-template: repeat(6, minmax(0, 1fr)) / repeat(12, minmax(0, 1fr)); gap: 8px; padding: 8px; background: var(--well); }
+.bill-of { position: relative; overflow: hidden; background: var(--k); color: var(--p); --type: clamp(26px, 5vh, 46px); }
+.bill-of:focus-visible { outline-offset: -6px; }
+.bill-of .art, .bill-of .art > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bill-of .words { position: absolute; left: 20px; right: 16px; bottom: 16px; display: grid; gap: 7px; justify-items: start; }
+.bill-of .words b { font-size: 24px; font-weight: 600; line-height: 1.1; }
+.bill-of .says { font-size: 16px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.bill-of .no { position: absolute; right: 14px; top: 9px; font-size: 16px; font-weight: 600; }
+.bill-of .words::before { content: ""; width: 100%; height: 5px; background: currentColor; transform: scaleX(0); transform-origin: 0 0; transition: transform .4s var(--rails); }
+.bill-of:hover .words::before { transform: none; }
+
+[data-page="raid"].bill-of { grid-area: 1 / 1 / 5 / 6; --type: clamp(40px, 9vh, 88px); }
+[data-page="raid"].bill-of .art { inset: 0 0 90px; height: auto; }
+[data-page="raid"].bill-of .no { top: auto; bottom: 14px; }
+[data-page="quests"].bill-of { grid-area: 1 / 6 / 3 / 10; background: var(--band); }
+[data-page="quests"].bill-of .huge { position: absolute; right: 22px; top: 16px; --type: clamp(50px, 11vh, 104px); }
+[data-page="quests"].bill-of .no { left: 20px; right: auto; }
+[data-page="hideout"].bill-of { grid-area: 3 / 6 / 5 / 8; box-shadow: inset 0 0 0 2px var(--p); }
+[data-page="hideout"].bill-of .art { top: 7%; height: 50%; }
+[data-page="hideout"].bill-of .words { bottom: 14px; }
+[data-page="stash"].bill-of { grid-area: 3 / 8 / 5 / 10; background: var(--p); color: var(--k); }
+[data-page="stash"].bill-of .art { left: 42%; width: 58%; height: 54%; }
+[data-page="market"].bill-of { grid-area: 5 / 1 / 7 / 4; background: var(--band); }
+[data-page="market"].bill-of .art { left: 8%; width: 84%; top: 6%; height: 62%; }
+[data-page="arms"].bill-of { grid-area: 1 / 10 / 5 / 13; background: var(--p); color: var(--k); }
+:is([data-page="raid"], [data-page="arms"]).bill-of .words { left: 0; right: 0; bottom: 0; padding: 14px 18px 16px 20px; background: var(--k); color: var(--p); }
+[data-page="traders"].bill-of { grid-area: 5 / 4 / 7 / 9; background: var(--p); color: var(--k); }
+[data-page="journal"].bill-of { grid-area: 5 / 9 / 7 / 13; box-shadow: inset 0 0 0 2px var(--p); }
+[data-page="journal"].bill-of .art { left: 34%; width: 66%; top: 13%; bottom: 34%; height: auto; }
+.bill-of .crowd { inset: 40px 48px auto 20px; width: auto; height: auto; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 12px; }
+.crowd::before { content: ""; position: absolute; left: -20px; right: 0; top: 50%; height: 9px; margin-top: -4px; background: var(--k); }
+.crowd span { position: relative; }
+.crowd svg { width: 100%; height: auto; display: block; }
+
+/* Under the pointer every poster moves a little, each in its own way. */
+.bill-of :is(.rise, .slow, .drop, .rays, .slat, .crowd span) { transition: transform .6s var(--go); transform-box: fill-box; transform-origin: 50% 50%; }
+.bill-of:hover .rise { transform: translateY(-10px); }
+.bill-of:hover .drop { transform: translateY(14px); }
+.bill-of:hover .slow { transform: translateX(-10px); }
+.bill-of:hover .rays { transform: scaleX(1.12); }
+.bill-of:hover .slat:nth-child(odd) { transform: translateX(-26px); }
+.bill-of:hover .slat:nth-child(even) { transform: translateX(18px); }
+.bill-of:hover .crowd span:nth-child(odd) { transform: translateY(-6px); }
+.bill-of:hover .crowd span:nth-child(even) { transform: translateY(6px); }
+
+/* Changing pages --------------------------------------------------------------- */
+.wedge { position: absolute; inset: 0; z-index: 7; overflow: hidden; pointer-events: none; }
+.wedge i { position: absolute; inset: 0 -15vh; clip-path: polygon(15vh 0, 100% 0, calc(100% - 15vh) 100%, 0 100%); }
+.wedge .red { z-index: 1; background: var(--band); }
+.wedge .cream { background: var(--p); }
+.fill { position: absolute; inset: 0; z-index: 8; }
+.covering { background: var(--k); }
