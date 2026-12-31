@@ -62,6 +62,16 @@ def test_undo_restores_previous_values():
     assert s.facts == {} and s.undo() is None
 
 
+def test_a_copy_of_the_file_is_a_whole_copy(tmp_path):
+    """The last changes live beside the file until they are put into it, and people copy only the file."""
+    s = Store(tmp_path / "p.db")
+    for n in range(30):
+        s.change("more", {"a": n})
+    s.settle()
+    (tmp_path / "copy.db").write_bytes((tmp_path / "p.db").read_bytes())
+    assert Store(tmp_path / "copy.db").facts == {"a": 29} and (tmp_path / "p.db-wal").stat().st_size == 0
+
+
 def test_same_value_is_not_a_change():
     s = Store(":memory:")
     s.change("one", {"a": 1})
@@ -383,6 +393,76 @@ def test_nothing_is_sold_to_a_trader_you_have_not_met(progress, catalog):
     assert strangers and not {market.sell(i, False)["to"] for i in catalog.items} & strangers
 
 
+@needs_data
+def test_a_quest_under_way_is_not_finished_by_the_one_it_opened(progress, catalog):
+    first, then = (by_name(catalog, f"The Tarkov Shooter - Part {n}")["id"] for n in (5, 6))
+    for quest, status in ((first, "active"), (then, "active"), (then, "done")):
+        progress.set_quest(quest, status, source="game")
+    assert progress.quests()[first]["status"] == "open" and progress.quests()[then]["status"] == "done"
+
+
+@needs_data
+def test_a_quest_takes_its_own_things_and_gives_them_back(progress, catalog):
+    from trackov.progress import wanted
+
+    quest = by_name(catalog, "The Punisher - Part 4")
+    earlier = [by_name(catalog, f"The Punisher - Part {n}") for n in (1, 2, 3)]
+    keys = {f"have:{o['items'][0]}:1" for t in (quest, *earlier) for o in wanted(t) if len(o["items"]) == 1}
+    own = {f"have:{o['items'][0]}:1" for o in wanted(quest) if len(o["items"]) == 1}
+    progress.s.change("counted", {k: 40 for k in keys})
+    progress.set_quest(quest["id"], "done")
+    assert own and keys - own and {k for k in keys if progress.s.get(k) != 40} == own
+    progress.set_quest(quest["id"], None)
+    assert all(progress.s.get(k) == 40 for k in keys)
+    progress.set_quest(quest["id"], "done", source="game", at=time.time() - 40 * 86400)  # long before the counting
+    assert all(progress.s.get(k) == 40 for k in keys)
+
+
+@needs_data
+def test_only_one_of_two_rivals_ends_well(progress, catalog):
+    kept, slip = by_name(catalog, "Chemical - Part 4")["id"], by_name(catalog, "Big Customer")["id"]
+    for quest, status in ((slip, "done"), (kept, None), (kept, "done")):
+        progress.set_quest(quest, status)
+    marks = progress.quests()
+    assert marks[kept]["status"] == "done" and marks[slip]["status"] == "failed"
+
+
+@needs_data
+def test_nothing_is_kept_for_what_can_no_longer_be_done(progress, catalog):
+    done, shut = by_name(catalog, "Inevitable Response")["id"], by_name(catalog, "Half-Empty")["id"]
+    asks = lambda: any(f["id"] == shut for row in progress.needs(progress.quests(), progress.stations())["rows"] for f in row["for"])
+    assert asks()
+    progress.set_quest(done, "done")
+    assert not asks()
+
+
+@needs_data
+def test_what_the_game_accepts_says_how_far_you_are(progress, catalog):
+    quest, jaeger = by_name(catalog, "Cease Fire!"), by_slug(catalog, "jaeger")
+    progress.set_quest(quest["id"], "active", source="game")
+    assert progress.loyalty(jaeger) == 2 and progress.s.get("profile:level") == quest["level"]
+
+
+@needs_data
+def test_the_journal_knows_when_it_happened(tmp_path, catalog, monkeypatch):
+    app = App(tmp_path, follow_logs=False)
+    monkeypatch.setattr(app, "send", lambda *_: None)
+    app.catalog, app.progress = catalog, Progress(catalog, app.store)
+    before = time.time() - 3 * 86400
+    app.from_game("quest", {"quest": QUEST, "status": "done", "at": before, "gifts": ()})
+    app.store.change("by hand", {"obj:x": 1})
+    assert [h["at"] for h in app.store.history("game")] == [before] and app.store.born() > before
+
+
+@needs_data
+def test_the_first_answers_are_nothing_to_undo(tmp_path, catalog):
+    app = App(tmp_path, follow_logs=False)
+    app.catalog, app.progress = catalog, Progress(catalog, app.store)
+    app.change({"op": "profile", "faction": "BEAR", "edition": "Standard", "level": 3})
+    app.change({"op": "undo"})
+    assert app.progress.profile()["ready"] and app.store.get("profile:level") == 3
+
+
 # Game data -----------------------------------------------------------------
 
 
@@ -454,6 +534,29 @@ def test_a_damaged_file_is_asked_for_again(tmp_path, service):
     assert source.sync() and source.load()["crafts"] == {"name": "crafts"}
     source.save()
     assert Source(tmp_path).load()["crafts"] == {"name": "crafts"}
+
+
+@needs_data
+def test_a_full_disk_does_not_keep_the_data_from_being_used(tmp_path, monkeypatch, service, catalog):
+    import trackov.source as source
+    from trackov.server import UNSAVED
+
+    app, told = App(tmp_path, follow_logs=False), []
+    app.source.client = service
+    monkeypatch.setattr(app, "send", lambda kind, data: told.append(kind))
+    monkeypatch.setattr(app, "_draw_plans", lambda: None)
+    monkeypatch.setattr("trackov.server.Catalog", lambda raw: catalog)
+    write, full = source.write_atomic, OSError(28, "No space left on device")
+
+    def refuse(*_):
+        raise full
+
+    monkeypatch.setattr(source, "write_atomic", refuse)
+    app.sync()
+    assert app.catalog and told[-2:] == ["catalog", "sync"] and app.sync_state["error"] == UNSAVED and not app.sync_state["busy"]
+    monkeypatch.setattr(source, "write_atomic", write)
+    app.sync()  # nothing new to download, and now there is room
+    assert app.source.complete() and app.sync_state["error"] is None and app.sync_state["at"]
 
 
 @needs_data
@@ -572,6 +675,20 @@ def test_talks_are_heard_and_a_launch_is_read_whole_only_once(tmp_path):
     follow()
     assert not [e for k, e in seen if k == "talk"]
     assert [e["fate"] for k, e in seen if k == "raid" and e["ended"]][0] == "cut"  # still known without the longest log
+
+
+def test_the_launch_being_written_is_followed_even_if_the_clock_went_back(tmp_path):
+    import os
+
+    evening = write_session(tmp_path, "2026.05.14_14-16-18_1.4.0.1.49629")
+    played = write_session(tmp_path, "2026.05.14_13-50-18_1.4.0.1.49629")
+    (tmp_path / "log_backup").mkdir()  # not one of the game's
+    for path in evening.iterdir():
+        os.utime(path, (time.time() - 900,) * 2)
+    done = []
+    watcher = Watcher(tmp_path, lambda kind, event: None, finished=done.append)
+    watcher.scan()
+    assert done == [] and set(watcher.sessions) == {evening.name, played.name} and watcher.after(0) == [played.name, evening.name]
 
 
 def test_launches_go_by_time_and_not_by_name(tmp_path):
@@ -778,15 +895,40 @@ def test_the_title_bar_is_as_dark_as_the_page():
 
 def test_other_websites_are_refused(site):
     assert site.post("/api/change", json={"op": "undo"}, headers={"origin": "https://example.com"}).status_code == 403
+    for path in ("/", "/api/boot", "/ui/js/letters.js"):  # nobody frames the app, and nothing written in the data runs
+        rules = site.get(path).headers["content-security-policy"]
+        assert "frame-ancestors 'none'" in rules and "script-src 'self'" in rules and "unsafe-inline" not in rules
     assert site.get("/api/state", headers={"host": "evil.example"}).status_code == 403
     assert site.post("/api/open", json={"url": "https://example.com/"}).status_code == 400
     assert site.post("/api/open", json={"url": "file:///C:/Windows"}).status_code == 400
+    assert site.post("/api/open", json={"url": "https://example.com\\@tarkov.dev/"}).status_code == 400
+
+
+def test_the_log_does_not_say_who_you_are():
+    import logging
+    from pathlib import Path
+
+    from trackov.__main__ import Notes
+
+    home = Path.home()
+    said = Notes("%(message)s").format(logging.LogRecord("x", 20, "x", 1, f"in {home / 'a'} and {str(home / 'b')!r}, or {(home / 'c').as_posix()}", None, None))
+    assert home.name not in said and said.count("~") == 3
+
+
+def test_the_page_can_ask_its_window_two_things_only():
+    from types import SimpleNamespace
+
+    from trackov import window
+
+    given = []
+    window.allow(SimpleNamespace(expose=lambda *what: given.extend(what)))
+    assert [f.__name__ for f in given] == ["lights", "folder"]
 
 
 def test_image_names_are_strict():
-    assert IMAGE_KEY.match(f"{QUEST}-icon.webp") and IMAGE_KEY.match("station-rest-space.png")
-    for bad in ("../progress.db", f"{QUEST}-icon.webp/../x", "station-..png", f"{QUEST}-evil.webp"):
-        assert not IMAGE_KEY.match(bad)
+    assert IMAGE_KEY.fullmatch(f"{QUEST}-icon.webp") and IMAGE_KEY.fullmatch("station-rest-space.png")
+    for bad in ("../progress.db", f"{QUEST}-icon.webp/../x", "station-..png", f"{QUEST}-evil.webp", f"{QUEST}-icon.webp\n"):
+        assert not IMAGE_KEY.fullmatch(bad)
 
 
 def test_starting_over_can_be_undone(site):

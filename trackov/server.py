@@ -45,6 +45,7 @@ REFRESH = 30 * 60
 JUST_NOW = 10 * 60  # a raid that ended less than this ago is worth a word
 LONGEST = 90 * 60  # no raid lasts more: one without an end after this was cut
 HEAVIEST = 40_000_000  # bytes of a picture
+UNSAVED = "The game data could not be saved. Is the disk full?"
 UNREADABLE = "The newest game data could not be read. Trackov keeps the last that could."
 LINKS = {"escapefromtarkov.fandom.com", "tarkov.dev"}
 LOCAL = {"127.0.0.1", "localhost"}
@@ -79,6 +80,7 @@ class App:
         self.ladder: Ladder | None = None
         self.lookup: Lookup | None = None
         self.watcher: Watcher | None = None
+        self.unsaved = False
         self.sync_state = {"busy": False, "done": 0, "total": 0, "error": None, "at": None}
         self.listeners: set[asyncio.Queue] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -89,10 +91,22 @@ class App:
 
     def start(self) -> None:
         threading.Thread(target=self._keep_fresh, daemon=True, name="data").start()
+        threading.Thread(target=self._keep_safe, daemon=True, name="safe").start()
         self.stock.start()
+
+    def _keep_safe(self) -> None:
+        while not self.stopping.wait(5):
+            try:
+                self.store.settle()
+            except Exception as error:  # the file may be in use: later, then
+                log.info("not settled: %s", error)
 
     def stop(self) -> None:
         self.stopping.set()
+        try:
+            self.store.settle()
+        except Exception as error:
+            log.warning("not settled: %s", error)
         self.stock.stop()
         if self.watcher:
             self.watcher.stopping.set()
@@ -110,6 +124,7 @@ class App:
 
     def _open_catalog(self) -> None:
         """Puts new data to use, all of it or none: with something odd in it, the last good data stays."""
+        self.unsaved = False
         try:
             catalog = Catalog(self.source.load())
             progress = Progress(catalog, self.store)
@@ -132,12 +147,22 @@ class App:
             self.catalog = catalog  # last, because having it means that the rest is there
             self.store.move_raids({old: new for old, new in SAME.items() if old not in catalog.maps and new in catalog.maps})
         if self.source.fresh:
-            self.source.save()
+            self._keep()
         self.sync_state["at"] = self.source.meta().get("synced")
         # Most of the time only prices moved, and then nobody has to be taken away from what they were doing.
         self.send("prices" if before == self._shape() else "catalog", {})
         self._follow()
         threading.Thread(target=self._draw_plans, daemon=True, name="plans").start()
+
+    def _keep(self) -> None:
+        """Saves the data in use. If the disk is full, it is still in use, and saved another time."""
+        try:
+            self.source.save()
+            self.unsaved = False
+        except OSError as error:
+            log.warning("the game data could not be saved: %s", error)
+            self.unsaved = True
+            self.sync_state["error"] = UNSAVED
 
     def _follow(self) -> None:
         if self.follow_logs and self.logs and not self.watcher:
@@ -217,14 +242,17 @@ class App:
 
         try:
             changed = self.source.sync(step)
-            if self.source.fresh and not changed:
+            if self.unsaved and not changed:
+                self._keep()
+                self.sync_state["at"] = self.source.meta().get("synced")
+            elif self.source.fresh and not changed:
                 self.sync_state["error"] = UNREADABLE  # still the same that could not be read
             elif not changed:
                 self.sync_state["at"] = self.source.meta().get("synced")
         except Exception as error:
             log.warning("sync failed: %s", error)
             changed = False
-            self.sync_state["error"] = "Could not reach the game data service."
+            self.sync_state["error"] = UNSAVED if isinstance(error, OSError) else "Could not reach the game data service."
         self.sync_state["busy"] = False
         if changed or (self.catalog is None and not self.source.fresh and self.source.complete()):
             self._open_catalog()
@@ -251,7 +279,7 @@ class App:
                 self.send("raid", {**raid, "side": raid["side"] or event["looks"]})
                 # A PMC that went there from the map screen can go there. After a transit, or as a Scav, who knows.
                 if raid["side"] == "pmc" and event["fresh"] and place in self.catalog.maps and not self.progress.can_go(place) and self.store.first_time(f"went:{place}:{since}"):
-                    self.unlock(f"{self.catalog.maps[place]['name']} is open", {f"map:{place}": True})
+                    self.unlock(f"{self.catalog.maps[place]['name']} is open", {f"map:{place}": True}, raid["started"])
                 if raid["ended"] and raid["fate"] != "cut" and not event.get("moved_on") and time.time() - raid["ended"] < JUST_NOW and self.store.first_time(f"back:{raid['id']}"):
                     self.send("back", raid)
             elif kind in ("prestige", "begun") and event["at"] > max(since, self.store.born(), self.store.get(f"logs:{kind}", 0)):
@@ -261,11 +289,11 @@ class App:
                 # Traders open the maps by talking. Only once, in case you know better.
                 places = [m for m in STOPS[stop].maps if m in self.catalog.maps and not self.progress.can_go(m)]
                 if places:
-                    self.unlock(f"{self.catalog.maps[places[0]]['name']} is open", {f"map:{m}": True for m in places})
+                    self.unlock(f"{self.catalog.maps[places[0]]['name']} is open", {f"map:{m}": True for m in places}, event["at"])
             elif kind == "trader" and event["trader"] in self.catalog.traders and event["at"] >= since:
                 # Whoever sees their goods has met them. Only once, in case you know better.
                 if not self.progress.loyalty(event["trader"]) and self.store.first_time(f"met:{event['trader']}:{since}"):
-                    self.unlock(f"Met {self.catalog.traders[event['trader']]['name']}", {f"trader:{event['trader']}": 1})
+                    self.unlock(f"Met {self.catalog.traders[event['trader']]['name']}", {f"trader:{event['trader']}": 1}, event["at"])
             elif kind == "quest" and event["quest"] in self.catalog.tasks and event["at"] >= since:
                 if self.store.seen_quest(event["quest"], event["status"], event["at"]):
                     return
@@ -274,7 +302,7 @@ class App:
                 # What came before Trackov was sold or used long ago, for all it knows.
                 sent = event.get("gifts", ()) if event["at"] >= self.store.born() else ()
                 gifts = [(i, fir, n) for i, fir, n in sent if i in self.catalog.items and i not in MONEY]
-                moved = self.progress.set_quest(event["quest"], event["status"], source="game", gifts=gifts)
+                moved = self.progress.set_quest(event["quest"], event["status"], source="game", gifts=gifts, at=event["at"])
                 self.send("progress", moved)
 
     def taken(self, name: str, at: float) -> tuple | None:
@@ -296,9 +324,9 @@ class App:
                 return {"raid": raid["id"], "map": raid["map"], "taken": shots[path], **spot}
         return None
 
-    def unlock(self, label: str, values: dict) -> None:
+    def unlock(self, label: str, values: dict, at: float) -> None:
         before = self.progress.quests()
-        self.store.change(label, values, source="game")
+        self.store.change(label, values, source="game", at=at)
         self.send("progress", {"label": label, **opened(before, self.progress.quests())})
 
     # Requests ------------------------------------------------------------
@@ -400,7 +428,10 @@ class App:
                 s.keep({"profile:lights": bool(body["lights"])})
             before = p.quests()
             label = f"Level {values['profile:level']}" if "profile:level" in values else "Profile"
-            s.change(label, values)
+            if {"faction", "edition"} & body.keys() and not (s.get("profile:faction") and s.get("profile:edition")):
+                s.keep(values)  # the first answers are where it all starts: there is nothing before them to go back to
+            else:
+                s.change(label, values)
             moved = opened(before, p.quests())
         elif op == "undo":
             moved = {"undone": s.undo()}
@@ -452,6 +483,11 @@ def whole(value, low: int, high: int) -> int:
     return max(low, min(high, value))
 
 
+# Only our own files run as programs, whatever a name in the data says, and no other page can show this one
+# inside itself. The window needs `eval` to hand its answers over.
+RULES = (b"content-security-policy", b"script-src 'self' 'unsafe-eval'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+
+
 class OnlyFromHere:
     """Refuses other websites: the page must be ours and must be opened on this computer."""
 
@@ -465,7 +501,13 @@ class OnlyFromHere:
             origin = headers.get("origin")
             if host.rsplit(":", 1)[0] not in LOCAL or (origin and urlsplit(origin).netloc != host):
                 return await Response("Not allowed", 403)(scope, receive, send)
-        await self.app(scope, receive, send)
+
+        async def ruled(message):
+            if message["type"] == "http.response.start":
+                message = {**message, "headers": [*message.get("headers", []), RULES]}
+            await send(message)
+
+        await self.app(scope, receive, ruled)
 
 
 def create(app: App) -> Starlette:
@@ -582,7 +624,7 @@ def create(app: App) -> Starlette:
     def link(_, body):
         url = str(body.get("url"))
         parts = urlsplit(url)
-        if parts.scheme != "https" or parts.hostname not in LINKS:
+        if parts.scheme != "https" or parts.netloc not in LINKS:
             raise BadRequest("link")
         webbrowser.open(url)
         return {}
@@ -665,7 +707,7 @@ def create(app: App) -> Starlette:
         Route("/api/raids", needs_data(lambda r, b: {"raids": app.store.raids()})),
         Route("/api/raid", needs_data(raid), methods=["POST"]),
         Route("/api/where", needs_data(lambda r, b: {"where": app.where()})),
-        Route("/api/history", needs_data(lambda r, b: app.store.history())),
+        Route("/api/history", needs_data(lambda r, b: app.store.history("game"))),
         Route("/api/open", needs_data(link), methods=["POST"]),
         Route("/api/draw", needs_data(lambda r, b: app.draw()), methods=["POST"]),
         Route("/api/game", needs_data(lambda r, b: app.settle(str(b.get("folder")))), methods=["POST"]),

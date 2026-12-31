@@ -13,7 +13,7 @@ const byTrader = () => Object.values(game.traders).map(t => ({ ...t, quests: Obj
 const finished = quests => quests.filter(q => statusOf(q.id) === 'done').length;
 
 function drawSide() {
-  const all = byTrader(), total = all.flatMap(t => t.quests), done = finished(total);
+  const all = byTrader(), total = all.flatMap(t => t.quests), done = finished(total), lost = total.filter(q => statusOf(q.id) === 'failed').length;
   const row = (id, name, quests, line) => {
     const n = finished(quests), open = quests.filter(q => taken(q.id)).length, met = !line || you.profile.loyalty[id];
     return h('button.track-row.marked', { 'data-line': line, 'aria-current': view === id ? 'true' : null, 'data-k': `line-${id}`, onclick: () => see(id) },
@@ -21,7 +21,7 @@ function drawSide() {
       h('span.track', h('i', { style: { transform: `scaleX(${quests.length ? n / quests.length : 0})` } })));
   };
   redraw(side,
-    h('p.total', h('b', number(done)), ` of ${number(total.length)} quests finished`),
+    h('p.total', h('b', number(done)), ` of ${number(total.length)} quests finished`, lost > 0 && h('span.soft', `, ${lost} failed`)),
     row('open', 'All traders', total),
     all.map(t => row(t.id, t.name, t.quests, t.slug)));
 }

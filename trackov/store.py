@@ -44,6 +44,16 @@ class Store:
                 self.db.execute(f"ALTER TABLE raids ADD COLUMN {column} TEXT")
         self.version = 0  # goes up with every change
         self.facts = {k: json.loads(v) for k, v in self.db.execute("SELECT key, value FROM facts")}
+        self.settled = -1
+        self.settle()
+
+    def settle(self) -> None:
+        """SQLite writes the last changes to a file beside this one. Put into it often, so that a copy
+        of `progress.db` is a whole copy, also after the PC went off."""
+        with self.lock:
+            if self.db.total_changes != self.settled:
+                self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                self.settled = self.db.total_changes
 
     def get(self, key: str, default=None):
         return self.facts.get(key, default)
@@ -66,15 +76,16 @@ class Store:
                 )
                 self.facts[key] = value
 
-    def change(self, label: str, values: dict, source: str = "you") -> int | None:
-        """Apply new values (None deletes). Returns the change id, or None if nothing moved."""
+    def change(self, label: str, values: dict, source: str = "you", at: float | None = None) -> int | None:
+        """Apply new values (None deletes). Returns the change id, or None if nothing moved.
+        `at` is when it happened, if that was not now: the logs may tell of last week."""
         with self.lock:
             values = {k: v for k, v in values.items() if self.facts.get(k) != v}
             if not values:
                 return None
             before = {k: self.facts.get(k) for k in values}
             return self._together(values, "INSERT INTO changes (at, label, source, before) VALUES (?, ?, ?, ?)",
-                                  (time.time(), label, source, json.dumps(before)))
+                                  (at or time.time(), label, source, json.dumps(before)))
 
     def _together(self, values: dict, *note) -> int:
         """Writes the values and the note about them, or neither: the file may be in use."""
@@ -113,7 +124,7 @@ class Store:
 
     def born(self) -> float:
         """When this player started with Trackov: what the game tells of before is history."""
-        return self.facts.get("logs:born") or self.db.execute("SELECT MIN(at) FROM changes").fetchone()[0] or 0.0
+        return self.facts.get("logs:born") or (self.db.execute("SELECT at FROM changes ORDER BY id LIMIT 1").fetchone() or [0.0])[0]
 
     def last_change(self) -> dict | None:
         row = self.db.execute(
@@ -121,9 +132,10 @@ class Store:
         ).fetchone()
         return dict(zip(("id", "label", "source", "at"), row)) if row else None
 
-    def history(self, limit: int = 200) -> list[dict]:
+    def history(self, source: str = "%", limit: int = 2000) -> list[dict]:
+        """What was done, the last first. The journal wants what the game told of, on the day it happened."""
         rows = self.db.execute(
-            "SELECT id, label, source, at FROM changes WHERE undone = 0 ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT id, label, source, at FROM changes WHERE undone = 0 AND source LIKE ? ORDER BY at DESC, id DESC LIMIT ?", (source, limit)
         )
         return [dict(zip(("id", "label", "source", "at"), row)) for row in rows]
 

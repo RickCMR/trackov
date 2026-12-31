@@ -1,4 +1,6 @@
 // The game catalogue, the player's state, and the only place that talks to the server.
+import { released } from './dom.js';
+
 export const game = { ready: false };
 export const you = {};
 const listeners = new Set();
@@ -39,6 +41,7 @@ export function change(what, { quiet = false } = {}) {
       for (const k of ['done', 'opened', 'failed']) sum[k] = [...(sum[k] || []), ...(answer.moved[k] || [])];
       tell('moved', { moved: answer.moved, op: body.op, quiet });
     }
+    if (!waiting) await released();
     if (!waiting) { const moved = { ...answer?.moved, ...sum }; sum = {}; tell('state', { moved, op: body?.op, quiet }); }
     return answer ? answer.moved : null;
   });
@@ -46,7 +49,7 @@ export function change(what, { quiet = false } = {}) {
   return run;
 }
 export const undo = () => change({ op: 'undo' });
-export const refresh = async moved => { Object.assign(you, await get('/api/state')); const news = { moved: moved || {}, op: 'game' }; tell('moved', news); tell('state', news); };
+export const refresh = async moved => { Object.assign(you, await get('/api/state')); const news = { moved: moved || {}, op: 'game' }; await released(); tell('moved', news); tell('state', news); };
 
 // Lookups ----------------------------------------------------------------
 export const quest = id => game.tasks[id];
@@ -81,8 +84,9 @@ export function reason(why) {
   }
 }
 
-function together(all) {
-  if (all.length === 1) return all[0];
+function together(told) {
+  const all = told.filter(m => m.label); // some only say to look again
+  if (all.length < 2) return all[0] || {};
   const sum = { many: true, label: `${all.length} things from the game` };
   for (const k of ['done', 'opened', 'failed']) sum[k] = [...new Set(all.flatMap(m => m[k] || []))].filter(id => statusOf(id) !== undefined);
   return sum;

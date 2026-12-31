@@ -176,6 +176,7 @@ function drawPins(animate) {
 
 function light(id) {
   focus = id;
+  if (!plan) return; // the page is on its way out
   root.querySelectorAll('.pin.aim').forEach(n => n.classList.toggle('dim', !!id && n.dataset.quest !== id));
   for (const a of plan.areas) a.dim = !!id && a.quest !== id;
   plan.paint();

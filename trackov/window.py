@@ -84,27 +84,40 @@ def bring_forward() -> bool:
     return bool(found)
 
 
-class Frame:
-    """What the page may ask of its window."""
+class Missing(Exception):
+    """Something that Windows has to bring. It is told with these same words."""
 
-    def __init__(self):
-        self._window = None
 
-    def lights(self, on: bool) -> None:
-        paint_frame(self._window, bool(on))
+def engine() -> None:
+    """Without the engine of Edge, pywebview falls back to the one of Internet Explorer, where the page stays empty."""
+    from webview.platforms import winforms
 
-    def folder(self) -> str | None:
+    if not winforms.is_chromium:
+        raise Missing("Trackov needs the WebView2 Runtime of Microsoft Edge, and this Windows does not have it.\n\n"
+                      "Get it from developer.microsoft.com/microsoft-edge/webview2 and open Trackov again.")
+
+
+def allow(window) -> None:
+    """What the page may ask of its window, and no more: given an object, pywebview would let
+    the page reach through it to everything it holds."""
+    def lights(on):
+        paint_frame(window, bool(on))
+
+    def folder():
         """Lets the player point at a folder."""
-        picked = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+        picked = window.create_file_dialog(webview.FileDialog.FOLDER)
         return picked[0] if picked else None
+
+    window.expose(lights, folder)
 
 
 def open_window(url: str, root: Path, data: Path) -> None:
     place = data / "window.json"
     if sys.platform == "win32":
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("trackov.tracker")
-    frame = Frame()
-    window = frame._window = webview.create_window(TITLE, url, js_api=frame, background_color=BAR[True], **remembered(place))
+        engine()
+    window = webview.create_window(TITLE, url, background_color=BAR[True], **remembered(place))
+    allow(window)
 
     def remember() -> bool:
         try:

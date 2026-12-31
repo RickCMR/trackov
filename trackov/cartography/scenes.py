@@ -87,6 +87,9 @@ class Library:
                 at = number.get(key["path"].lower())
                 if at is not None:
                     found[at] = None
+        lost = [n for n in found if not (self.data / f"level{n}").exists()]
+        if lost or not found:  # an empty map would take the place of a good one
+            raise LookupError(f"the game has changed and the scenes of {preset} are not where they were")
         return list(found)
 
     def open(self, name: str) -> tuple[list[str], dict]:

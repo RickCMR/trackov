@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import logging
+import zlib
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -35,6 +36,7 @@ BACK = {             # what the game paints behind each kind of thing
 }
 TOP, LOW, SIDE = 17, 15, 18  # the name, the number, and the little marks of the bottom corners
 SURE, MAYBE = 0.80, 0.62     # how alike two pictures have to be
+PLAIN = 60                   # a grid this clear is at its right size, if that was the likely one
 LARGEST = 40_000_000         # points a picture may have
 TOGETHER = 6                 # downloads at a time
 
@@ -69,6 +71,7 @@ class Panel:
     rows: int
     things: list[Found]
     stash: bool = False
+    shots: frozenset = frozenset()  # the pictures it was seen in
 
 
 # What the game brings -----------------------------------------------------------------------------------
@@ -122,30 +125,32 @@ class Letters:
 
     FINER = 4  # drawn larger and reduced, so that the letters keep their shape at any size, as in the game
 
-    def __init__(self, kit: Kit, size: float):
-        self.font = kit.font(size * self.FINER)
+    def __init__(self, kit: Kit, size: float, close: bool = False):
+        """close: something else may be drawn right before the text, as the mark is before a number."""
+        self.font, self.close = kit.font(size * self.FINER), close
         self.high, self.gap = round(size * 1.25), max(3, round(size * .4))
         self.made: dict[str, tuple] = {}
 
-    def draw(self, text: str, tail: bool = False) -> tuple[np.ndarray, np.ndarray]:
-        """The letters against their rim (positive and negative) and which points count. A tail may have more before it."""
-        if (text, tail) not in self.made:
+    def draw(self, text: str, tail: bool = False, off: tuple[int, int] = (0, 0)) -> tuple[np.ndarray, np.ndarray]:
+        """The letters against their rim (positive and negative) and which points count. A tail may have more before it.
+        off: how far down and left it falls between two points, in parts of a point."""
+        if (text, tail, off) not in self.made:
             length = self.font.getlength(text)
             wide = int(np.ceil(length / self.FINER)) + self.gap + 2
             strip = Image.new("L", (wide * self.FINER, self.high * self.FINER))
-            ImageDraw.Draw(strip).text(((wide - 1) * self.FINER - length, 0), text, font=self.font, fill=255)
+            ImageDraw.Draw(strip).text(((wide - 1) * self.FINER - length - off[1], off[0]), text, font=self.font, fill=255)
             ink = np.asarray(strip, np.float32).reshape(self.high, self.FINER, wide, self.FINER).mean((1, 3)) / 255
             near = ndimage.maximum_filter(ink, 3)
             dark = np.clip(near - ink, 0, 1)
             # Nothing may be written just before the first letter, or a 2 would be found inside a 62.
             if not tail:
-                dark[self.high // 5:-self.high // 5, :self.gap - 1] = .6
-            self.made[text, tail] = ink - dark, ((near > .12) | (dark > 0)).astype(np.float32)
-        return self.made[text, tail]
+                dark[self.high // 5:-self.high // 5, (self.gap - 1) // 2 * self.close:self.gap - 1] = .6
+            self.made[text, tail, off] = ink - dark, ((near > .12) | (dark > 0)).astype(np.float32)
+        return self.made[text, tail, off]
 
-    def fit(self, grey: np.ndarray, right: int, top: int, text: str, slack: tuple[int, int], most: int = 10 ** 6, tail: bool = False) -> np.ndarray:
+    def fit(self, grey: np.ndarray, right: int, top: int, text: str, slack: tuple[int, int], most: int = 10 ** 6, tail: bool = False, off: tuple[int, int] = (0, 0)) -> np.ndarray:
         """How well a text that ends at `right` fits, from -1 to 1, for each shift down (rows) and across (columns)."""
-        drawn, used = self.draw(text, tail)
+        drawn, used = self.draw(text, tail, off)
         cuts = [(drawn[:, -most:], used[:, -most:])]
         if drawn.shape[1] > most - self.gap:  # it hardly fits in its cell, so it may be cut, at a letter or anywhere
             first, short = self.gap - 2, text
@@ -210,7 +215,7 @@ class Icons:
                     for i, (key, row) in enumerate(zip(file["k" + n].tolist(), file["p" + n])):
                         if key in self.c.items and (colours is None or tuple(colours[i]) == tuple(self.colour[key])):
                             kept[key] = size, row
-        except (OSError, EOFError, KeyError, ValueError, BadZipFile):
+        except (OSError, EOFError, KeyError, ValueError, BadZipFile, zlib.error):
             kept = {}
         todo, away = [k for k in self.c.items if k not in kept], set(self.missing())
 
@@ -231,15 +236,18 @@ class Icons:
                 size, row = kept[key]
                 groups[size][0].append(key)
                 groups[size][1].append(row)
-        if away and len(self.missing()) > len(self.c.items) // 20:
+        lost = self.missing() if away else []
+        if len(lost) > len(self.c.items) // 20:
             raise NoPictures  # with half of them, one thing would be taken for another
         self.classes = {size: (keys, np.stack(rows)) for size, (keys, rows) in groups.items()}
-        out = {"stamp": np.array(self.stamp)}
+        # Those that failed on the way are asked for again the next time.
+        whole = all(f"{key}-base-image.webp" in self.source.absent for key in lost)
+        out = {"stamp": np.array(self.stamp if whole else "")}
         for (w, h), (keys, rows) in self.classes.items():
             out[f"p_{w}x{h}"], out[f"k_{w}x{h}"], out[f"c_{w}x{h}"] = rows, np.array(keys), np.array([self.colour[k] for k in keys])
-        whole = io.BytesIO()
-        np.savez_compressed(whole, **out)
-        write_atomic(self.file, whole.getvalue())
+        file = io.BytesIO()
+        np.savez_compressed(file, **out)
+        write_atomic(self.file, file.getvalue())
 
     @lru_cache(512)
     def picture(self, key: str) -> np.ndarray | None:
@@ -303,11 +311,13 @@ class Reader:
     def read(self, rgb: np.ndarray) -> list[Panel]:
         """Every grid of cells in a picture, with what lies in it."""
         best: tuple = (0, None, None)
-        for tall in heights(rgb.shape):
+        for n, tall in enumerate(heights(rgb.shape)):
             grey = shrink(rgb, tall)
             grid = Grid(grey)
             if grid.clear > best[0] * 1.15:
                 best = (grid.clear, grey, grid)
+            if not n and grid.clear > PLAIN:  # it is a whole screen, as it seemed
+                break
         if best[1] is None:
             return []
         self.icons.load()
@@ -317,6 +327,7 @@ class Reader:
         if not (self.kit.ready and self._letters(best[1], rgb, known)):
             # Without names, things that look alike cannot be told apart: better to ask.
             for f in known:
+                f.counted = f.counted and (self.kit.ready or self.stack.get(f.item, 1) == 1)
                 f.sure = f.sure and not any(like > f.likes[f.item] - .03 and self.names[k][0] != self.names[f.item][0] for k, like in f.likes.items())
         for f in known:
             f.item, seen_ = self.base[f.item], set()
@@ -424,8 +435,8 @@ class Reader:
     SIZES = (10, 10.5, 11, 11.5, 12, 12.5, 13, 13.5)
 
     @lru_cache(16)
-    def _drawn(self, size: float) -> Letters:
-        return Letters(self.kit, size)
+    def _drawn(self, size: float, close: bool = False) -> Letters:
+        return Letters(self.kit, size, close)
 
     def _letters(self, picture: np.ndarray, rgb: np.ndarray, found: list[Found]) -> bool:
         """Names, numbers and ticks, read on the picture as it came: there the letters are as sharp as they get.
@@ -439,7 +450,7 @@ class Reader:
             if place:
                 self._name(picture, grey, f, k, *place)
             corner = picture[max(0, f.y + f.h * CELL - 44):f.y + f.h * CELL, max(0, f.x + f.w * CELL - 46):f.x + f.w * CELL]
-            f.fir = seen(corner.astype(np.float32).mean(2), *self.kit.tick) > .72
+            f.fir = seen(corner.astype(np.float32).mean(2), *self.kit.tick) > .58
         self._numbers(grey, [f for f in found if self.stack.get(f.item, 1) > 1], k)
         return bool(place)
 
@@ -499,7 +510,7 @@ class Reader:
         reach, seen_ = (round(5 * k), round(4 * k)), {}
 
         def judge(size):
-            letters, total = self._drawn(size * k), 0
+            letters, total = self._drawn(size * k, True), 0
             for f in stacks[:8]:
                 right, top = round((f.x + f.w * CELL - 2) * k), round((f.y + f.h * CELL - 17) * k)
                 total = total + np.max([letters.fit(grey, right, top, str(n), reach) for n in range(1, min(self.stack[f.item], 60) + 1)], 0)
@@ -516,10 +527,12 @@ class Reader:
                 f.counted = False
             return
         _, size, down, across = best
-        letters = self._drawn(size * k)
+        letters = self._drawn(size * k, True)
+        # On a small screen a letter is so few points that it matters where between two of them it falls.
+        offs = [(0, 0)] if k > 1.2 else [(a, b) for a in (0, 2) for b in (0, 2)]
         for f in stacks:
             right, top = round((f.x + f.w * CELL - 2) * k) + across, round((f.y + f.h * CELL - 17) * k) + down
-            fit = lambda text, tail=False: float(letters.fit(grey, right, top, text, (2, 2), tail=tail).max())
+            fit = lambda text, tail=False: max(float(letters.fit(grey, right, top, text, (2, 2), tail=tail, off=off).max()) for off in offs)
             marks = {n: fit(str(n)) for n in range(1, min(self.stack[f.item], 100) + 1)}
             tails = [""] if self.stack[f.item] > 100 else []
             while tails and len(tails[0]) < len(str(self.stack[f.item])):  # longer ones, a digit at a time from the right
@@ -527,8 +540,9 @@ class Reader:
                 tails = sorted(longer, key=longer.get, reverse=True)[:8]
                 marks.update({int(text): fit(text) for text in tails if len(text) > 2 and text[0] != "0" and int(text) <= self.stack[f.item]})
             order = sorted(marks, key=marks.get, reverse=True)
+            clear = .02 if k > 1.2 else (.02 if k > .97 else .05) + .02 * f.fir  # the mark touches the first digit
             f.count = order[0] if marks[order[0]] > .5 else 1
-            f.counted = marks[order[0]] > .5 and (len(order) < 2 or marks[order[0]] - marks[order[1]] > .02)
+            f.counted = marks[order[0]] > .5 and (len(order) < 2 or marks[order[0]] - marks[order[1]] > clear)
 
 
 def alike(some: np.ndarray, others: np.ndarray) -> np.ndarray:
@@ -552,11 +566,14 @@ def seen(corner: np.ndarray, mark: np.ndarray, solid: np.ndarray) -> float:
 
 
 def heights(shape: tuple) -> list[float]:
-    """The heights that the screen may have had. A whole screenshot says it; a piece of one has to be tried."""
+    """The heights that the screen may have had, the most likely first. A piece of a screenshot can have any shape."""
     h, w = shape[:2]
-    if h >= 720 and 1.5 < w / h < 3.7:
-        return [h if w / h > 1.7 else w * 9 / 16]
-    return [1440, 1080, 2160, 1600, 1200, 900, 768]
+    usual = [1440, 1080, 2160, 1600, 1200, 900, 768]
+    if h >= 720 and 1.45 < w / h < 3.7:
+        by_width = w * 9 / 16
+        first, second = (h, by_width) if w / h > 1.7 else (by_width, h)
+        return [first, *(t for t in (second, *usual) if t >= h and t != first)]
+    return usual
 
 
 def shrink(rgb: np.ndarray, tall: float) -> np.ndarray:
@@ -642,7 +659,7 @@ class Grid:
         A pale thing that reaches its border hides that side, so one side may be missing."""
         high, wide, out, whole = h * CELL, w * CELL, [], []
         for py, px, _ in self.spots:
-            rows, cols = np.arange(max(py, 1), self.shape[0] - high - 1, CELL), np.arange(max(px, 1), self.shape[1] - wide - 1, CELL)
+            rows, cols = np.arange(py or CELL, self.shape[0] - high - 1, CELL), np.arange(px or CELL, self.shape[1] - wide - 1, CELL)
             if not len(rows) or not len(cols):
                 continue
             # Look a point around each side, for lines that fell between two points.
@@ -661,11 +678,18 @@ def arrange(found: list[Found], grid: Grid) -> list[Panel]:
     for py, px, mine in grid.spots:
         cells = np.zeros((grid.shape[0] // CELL + 2, grid.shape[1] // CELL + 2), bool)
         here = [f for f in found if (f.y - py) % CELL == 0 and (f.x - px) % CELL == 0]
+        spot = lambda f: (slice((f.y - py) // CELL, (f.y - py) // CELL + f.h), slice((f.x - px) // CELL, (f.x - px) // CELL + f.w))
         for f in here:
-            r, c = (f.y - py) // CELL, (f.x - px) // CELL
-            cells[r:r + f.h, c:c + f.w] = True
+            cells[spot(f)] |= bool(f.item)
         y, x = np.nonzero(mine)
         cells[np.maximum(0, (y - py + 3) // CELL), np.maximum(0, (x - px + 3) // CELL)] = True
+        # Between two boxes there may seem to be a frame. What is in no list has to lie in one of them, or apart from both.
+        parts, count = ndimage.label(cells)
+        edges = ndimage.find_objects(parts)
+        apart = lambda a, b: a.start < b.start or a.stop > b.stop
+        here = [f for f in here if f.item or not any(apart(a, b) for n in set(parts[spot(f)].ravel()) - {0} for a, b in zip(spot(f), edges[n - 1]))]
+        for f in here:
+            cells[spot(f)] = True
         parts, count = ndimage.label(cells)
         for n in range(1, count + 1):
             r, c = np.nonzero(parts == n)
@@ -697,12 +721,25 @@ def join(panels: list[Panel]) -> list[Panel]:
     for p in panels:
         found = True
         while found:  # a picture may be the missing piece between two others
-            found = next(((q, shift) for q in out if p.stash == q.stash and abs(p.columns - q.columns) <= p.stash and (shift := overlap(q, p)) is not None), None)
+            # Two boxes in one picture are two boxes, whatever they hold.
+            found = next(((q, shift) for q in out if p.stash == q.stash and not p.shots & q.shots and abs(p.columns - q.columns) <= p.stash
+                          and (shift := overlap(q, p)) is not None), None)
             if found:
                 out.remove(found[0])
                 p = merge(found[0], p, *found[1])
+        # Too few to be compared, as in the pouches of a rig: what is still where it was is the same.
+        if not p.stash and len(p.things) < 3:
+            still = [f for q in out if not q.stash and not p.shots & q.shots for f in q.things]
+            p = replace(p, things=[f for f in p.things if not any(max(abs(f.x - o.x), abs(f.y - o.y)) < 4 and (f.w, f.h) == (o.w, o.h) and akin(f, o) for o in still)])
+            if not p.things:
+                continue
         out.append(p)
     return out
+
+
+def akin(a: Found, b: Found) -> bool:
+    """Whether they may be the same thing, seen twice."""
+    return a.item == b.item or a.item in b.others or b.item in a.others
 
 
 def merge(q: Panel, p: Panel, across: int, down: int) -> Panel:
@@ -717,28 +754,32 @@ def merge(q: Panel, p: Panel, across: int, down: int) -> Panel:
             have = {at: o for at, o in have.items() if id(o) not in there} | {at: f for at in cells(f)}
     top = min(0, down)
     things = [replace(f, at=(f.at[0], f.at[1] - top)) for f in {id(f): f for f in have.values()}.values()]
-    return Panel(q.x, q.y, q.columns, max(q.rows, down + p.rows) - top, things, q.stash)
+    return Panel(q.x, q.y, q.columns, max(q.rows, down + p.rows) - top, things, q.stash, q.shots | p.shots)
 
 
 def overlap(q: Panel, p: Panel) -> tuple[int, int] | None:
     """How far p is from q if they show some of the same rows: the shift with most things in common and none at odds."""
     mine, best = {f.at: f for f in q.things}, None
+    # The first and the last row are often cut, and then little is recognised there: what they say against counts less.
+    top, foot = min((f.at[1] for f in q.things), default=0), max((f.at[1] + f.h for f in q.things), default=0)
     for down in range(-p.rows + 1, q.rows):
         for across in ((-1, 0, 1) if p.stash else (0,)):
-            same = odd = 0
+            same = odd = edge = 0
             for f in p.things:
                 at = (f.at[0] + across, f.at[1] + down)
-                if not 0 <= at[1] < q.rows:
+                if at[1] < top or at[1] + f.h > foot:
                     continue
                 other = mine.get(at)
-                if other is None:
-                    odd += 1
-                elif other.item == f.item or f.item in other.others or other.item in f.others:
+                if (other is None or other.item != f.item) and (at[1] == top or at[1] + f.h == foot):
+                    edge += f.sure
+                elif other is None:
+                    odd += f.sure
+                elif akin(other, f):
                     same += f.w * f.h if other.count == f.count else 0
-                    odd += other.count != f.count
+                    odd += other.count != f.count and f.counted and other.counted
                 else:
-                    odd += 1
-            if same >= 3 and odd <= same * .15 and (best is None or same > best[0]):
+                    odd += f.sure and other.sure
+            if same >= 3 and odd <= same * .15 and edge <= same * .45 and (best is None or same > best[0]):
                 best = (same, (across, down))
     if best is None and not p.stash and [(f.at, f.item, f.count) for f in p.things] == [(f.at, f.item, f.count) for f in q.things] and p.things:
         return 0, 0

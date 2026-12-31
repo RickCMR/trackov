@@ -324,6 +324,97 @@ def test_a_new_drawing_keeps_what_was_read_next_to_the_old_one(tmp_path):
     assert (tmp_path / "y" / "map.json").exists()
 
 
+def test_a_drawing_that_cannot_take_its_place_leaves_the_old_one(tmp_path, monkeypatch):
+    build = pytest.importorskip("trackov.cartography.build")
+    work, target = tmp_path / ".x.new", tmp_path / "x"
+    for folder_, text in ((work, "new"), (target, "old")):
+        folder_.mkdir()
+        (folder_ / "map.json").write_text(text)
+    real = type(work).rename
+    def rename(self, to):
+        if self == work:
+            raise PermissionError
+        return real(self, to)
+    monkeypatch.setattr(type(work), "rename", rename)
+    monkeypatch.setattr(build.time, "sleep", lambda _: None)
+    with pytest.raises(PermissionError):
+        build.swap(work, target)
+    assert (target / "map.json").read_text() == "old"
+
+
+def test_a_cut_drawing_is_drawn_again(folder):
+    main = pytest.importorskip("trackov.cartography.__main__")
+    info = json.loads((folder / "map.json").read_text())
+    (folder / "map.json").write_text(json.dumps({**info, "style": main.STYLE}))
+    assert main.fresh(folder, "1") and not main.fresh(folder, "2")
+    whole = (folder / "floors.npz").read_bytes()
+    (folder / "floors.npz").write_bytes(whole[: len(whole) // 2])
+    assert not main.fresh(folder, "1") and Drawing.open(folder, 1.0) is None
+
+
+def test_scenes_that_are_gone_are_not_an_empty_map(tmp_path, monkeypatch):
+    scenes = pytest.importorskip("trackov.cartography.scenes")
+    class Preset:
+        def __init__(self, *paths):
+            self.objects, self.paths = [self], paths
+            self.type = type("T", (), {"name": "MonoBehaviour"})
+        def read_typetree(self):
+            return {"_scenesResourceKeys": [{"path": p} for p in self.paths]}
+    library = scenes.Library(tmp_path)
+    library.data.mkdir()
+    (library.data / "level1").write_bytes(b"")
+    monkeypatch.setattr(library, "scene_names", lambda: ["menu", "yard", "roof"])
+    for paths in ((), ("renamed",), ("yard", "roof")):  # none, unknown, and one without its file
+        monkeypatch.setattr(scenes.UnityPy, "load", lambda _, paths=paths: Preset(*paths))
+        with pytest.raises(LookupError):
+            library.scenes_of("x")
+    monkeypatch.setattr(scenes.UnityPy, "load", lambda _: Preset("Yard", "one more"))
+    assert library.scenes_of("x") == [1]
+
+
+def test_only_one_window_draws(tmp_path):
+    main = pytest.importorskip("trackov.cartography.__main__")
+    first = main.alone(tmp_path)
+    assert first and main.alone(tmp_path) is None
+    first.close()
+    assert main.alone(tmp_path)
+
+
+def test_maps_go_on_when_a_reader_dies(tmp_path, capsys):
+    """Whether it dies while it is waited for, or before the next one is asked for."""
+    main = pytest.importorskip("trackov.cartography.__main__")
+    from concurrent.futures import Future
+    from concurrent.futures.process import BrokenProcessPool
+
+    class Pool:
+        made, asked = [], []
+
+        def __init__(self, size, **_):
+            self.broken = False
+            self.made.append(size)
+
+        def submit(self, place):
+            if self.broken:
+                raise BrokenProcessPool
+            self.asked.append(place)
+            job = Future()
+            if place == "heavy" or place == "tired" and self.asked.count(place) == 1:
+                self.broken = True
+                job.set_exception(BrokenProcessPool())
+            else:
+                job.set_result(place)
+            return job
+
+        def shutdown(self, **_):
+            pass
+
+    drawn = []
+    todo = [(name, None, tmp_path / name) for name in ("a", "tired", "b", "heavy", "c", "d")]
+    good = main.in_turn(todo, 3, lambda job: (job[0],), lambda job, reading: drawn.append(reading.result()), Pool)
+    assert drawn == ["a", "tired", "b", "c", "d"] and not good
+    assert "heavy could not be read" in capsys.readouterr().out and set(Pool.made[1:]) == {1}
+
+
 @needs_data
 def test_loose_loot_of_another_map_is_left_out(catalog):  # noqa: F811
     from trackov.atlas import lying

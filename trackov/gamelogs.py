@@ -111,6 +111,17 @@ def find_pictures() -> Path | None:
         return None
 
 
+LAUNCH = re.compile(r"log_\d{4}\.\d+\.\d+_\d+-\d+-\d+")  # and not a copy that somebody keeps there
+
+
+def written(folder: Path) -> float:
+    """When something was last written in a launch."""
+    try:
+        return max((p.stat().st_mtime for p in folder.glob("*.log")), default=0.0)
+    except OSError:
+        return 0.0
+
+
 def launched(folder: Path) -> list[int]:
     """When a launch began, to put them in order. The game writes hours without a leading zero, so 9-50 sorts after 14-16."""
     return [int(n) for n in re.findall(r"\d+", folder.name)]
@@ -182,8 +193,10 @@ class Session:
             self.hosted.append(now)
         elif PRESTIGE.search(text) and self.is_pve(now):
             self.renewed = now
+            self.shops.clear()  # a new character meets them all again
             self.emit("prestige", {"at": now})
         elif BEGUN.search(text) and self.is_pve(now) and now - self.renewed > RENEWAL:
+            self.shops.clear()
             self.emit("begun", {"at": now})
         elif (shop := SHOP.search(text)) and shop[1] not in self.shops and self.is_pve(now):
             self.shops.add(shop[1])
@@ -391,7 +404,7 @@ class Watcher(threading.Thread):
         self.anew = threading.Event()
 
     def launches(self) -> list[Path]:
-        return sorted((p for p in self.folder.glob("log_*") if p.is_dir()), key=launched)
+        return sorted((p for p in self.folder.glob("log_*") if LAUNCH.match(p.name) and p.is_dir()), key=launched)
 
     def after(self, at: float) -> list[str]:
         """The launches with something in them from then on: the one under way, and those that followed."""
@@ -416,6 +429,8 @@ class Watcher(threading.Thread):
             self.anew.clear()
             self.sessions, self.closed = {}, set()
         folders = self.launches()
+        # The one being written is the one being played, also when the clock of the PC went back since the one before.
+        playing = max((f for f in folders if f.name not in self.closed), key=written, default=None)
         for index, folder in enumerate(folders):
             if folder.name in self.closed:
                 continue
@@ -427,7 +442,7 @@ class Watcher(threading.Thread):
                     for path in sorted(folder.glob(pattern)):
                         session.feed(path)
                 session.check(time.time(), folder)
-                over = index < len(folders) - 1
+                over = index < len(folders) - 1 and folder != playing
                 if over:
                     session.close(folder)
                 session.settle(folder)

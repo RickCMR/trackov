@@ -180,10 +180,19 @@ def playable(samples: np.ndarray, box: tuple, shape: tuple, reach: float) -> np.
 def draw(found: Loot, place: str, rotation: float, samples: np.ndarray, target: Path, stamp: str, only: tuple | None = None, report=print) -> dict:
     """samples: known spots (x, height, z) from the game data; only: a few (sheet, column, row) blocks,
     to try things out. Returns what was drawn."""
+    camera = Camera(rotation)
+    try:
+        return paint(camera, found, place, rotation, samples, target, stamp, only, report)
+    finally:  # the next map needs the memory of the card, also if this one failed
+        camera.close()
+
+
+def paint(camera: Camera, found: Loot, place: str, rotation: float, samples: np.ndarray, target: Path, stamp: str, only: tuple | None, report) -> dict:
     began = time.time()
     seen, low, walls, land = rows(found)
+    if not seen:
+        raise LookupError("there is nothing to draw in the scenes of the game")
     grounds = [g for scene in found.scenes for g in scene.grounds]
-    camera = Camera(rotation)
     camera.load_art(found.pictures)
     camera.check()
     for name, group in (("seen", seen), ("low", low), ("walls", walls), ("land", land)):
@@ -311,7 +320,6 @@ def draw(found: Loot, place: str, rotation: float, samples: np.ndarray, target: 
     np.savez_compressed(work / "floors.npz", box=np.array(box), step=np.array(2.0), soil=soil[:: 2 * FINE, :: 2 * FINE].astype(np.float16),
                         **{f"floor{f.number}": f.floor[:: 2 * FINE, :: 2 * FINE].astype(np.float16) for f in floors},
                         **{f"rooms{f.number}": f.rooms[:: 2 * FINE, :: 2 * FINE] for f in floors})
-    camera.close()
     swap(work, target)
     report(f"{place}: done in {time.time() - began:.0f} s")
     return sheet
@@ -359,6 +367,8 @@ def swap(work: Path, target: Path) -> None:
             break
         except PermissionError:  # the app is reading one of its pictures right now
             if not left:
+                if old.exists() and not target.exists():
+                    old.rename(target)
                 raise
             time.sleep(0.25)
     shutil.rmtree(old, ignore_errors=True)

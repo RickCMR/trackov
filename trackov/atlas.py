@@ -6,8 +6,10 @@ import hashlib
 import json
 import re
 import threading
+import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
+from zipfile import BadZipFile
 
 import numpy as np
 
@@ -95,7 +97,7 @@ class Drawing:
     def open(cls, folder: Path, stamp: float | None) -> Drawing | None:
         try:
             return cls(folder, stamp) if stamp else None
-        except (OSError, ValueError, KeyError):
+        except (OSError, EOFError, ValueError, KeyError, BadZipFile, zlib.error):
             return None
 
     def near(self, at: list, margin: float = 60) -> bool:
@@ -456,7 +458,7 @@ class Atlas:
         loose, opens, boxes = defaultdict(Counter), defaultdict(Counter), {}
         for place, m in self.c.maps.items():
             raw = self.c.raw["maps"]["maps"][m["key"]]
-            for spot in raw["lootLoose"]:
+            for spot in lying(raw):
                 for i in set(spot["items"]):
                     loose[i][place] += 1
             here = [b for b in self._boxes(place, raw) if b[1] in group]

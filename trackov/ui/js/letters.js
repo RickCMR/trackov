@@ -14,7 +14,7 @@ export function letters(text, gap = 9) {
     if (d) out += `<svg x="${x}" y="0" width="${w}" height="100" viewBox="0 0 ${w} 100" overflow="hidden"><path d="${d}" fill="none" stroke="currentColor" stroke-width="${weight}" stroke-miterlimit="6"/></svg>`;
     x += w + gap;
   }
-  return { markup: `<svg class="letters" viewBox="0 0 ${x - gap} 100" role="img" aria-label="${text}">${out}</svg>`, width: x - gap };
+  return { markup: `<svg class="letters" viewBox="0 0 ${x - gap} 100" role="img" aria-label="${String(text).replace(/[&<>"]/g, c => `&#${c.charCodeAt()};`)}">${out}</svg>`, width: x - gap };
 }
 // Words stacked so that every line fills the measure, as on a bill.
 export function stack(text, width, most = 120) {

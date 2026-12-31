@@ -94,14 +94,15 @@ export function openCount(mode = 'stash', waiting = false) {
       state?.waiting > 0 && h('button.act.tin-act', { 'data-k': 'recent', onclick: () => ask({ op: 'recent' }) }, `Read ${plural(state.waiting, 'recent screenshot')}`),
       h('button.act.quiet', { 'data-k': 'files', onclick: () => files.click() }, 'Choose pictures'),
       h('p.soft', 'You can also paste them or drop them here.'),
+      mode === 'stash' && state?.parts > 1 && !shots.some(x => x.state === 'waiting' || x.state === 'reading') && h('p.learning', `The pictures of the stash do not join up: they make ${state.parts} parts. If some rows are in two of them, they count twice. Take one more that shows the rows in between.`),
       shots.length > 1 && h('button.link', { 'data-k': 'again', onclick: () => { forgetAll(); ask({ op: 'clear' }); } }, 'Start again'),
-      state && !state.letters && h('p.soft', 'The game was not found on this computer, so names and numbers cannot be read.'));
+      state && !state.letters && h('p.soft', 'The game was not found on this computer, so names, numbers and the found in raid mark cannot be read.'));
   }
 
   // The sheet ----------------------------------------------------------------------------
   function how() {
     const steps = mode === 'stash'
-      ? [['Open your stash in the game', 'Start at the top. Open the cases you want counted too.'], ['Press ', key('Print Screen')], ['Scroll down and press it again', 'Leave a row or two of the last picture in sight, down to the end.']]
+      ? [['Open your stash in the game', 'Start at the top. Open the cases you want counted too.'], ['Press ', key('Print Screen')], ['Scroll down and press it again', 'Leave three rows of the last picture in sight, down to the end.']]
       : [['Stay on your inventory after the raid', 'Do it before you move anything to the stash.'], ['Press ', key('Print Screen')], ['Scroll your gear if it does not fit', 'What is already in the stash is not counted.']];
     return h('div.how', h('div', h('h2', mode === 'stash' ? 'Show me the stash' : 'What did you bring?'),
       h('ol', steps.map(([a, b]) => h('li', h('div', b instanceof Node ? h('p', a, b) : h('p', a), !(b instanceof Node) && h('p.soft', b))))),

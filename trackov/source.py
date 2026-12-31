@@ -6,10 +6,12 @@ import json
 import logging
 import os
 import re
+import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import certifi
 import httpx
 
 log = logging.getLogger("trackov.source")
@@ -33,6 +35,19 @@ FILES = {
 IMAGE_KEY = re.compile(r"^(?:[0-9a-z]{24}-(?:grid-image|base-image|icon|512)\.webp|station-[a-z-]{2,40}\.png)$")
 
 
+def connect() -> httpx.Client:
+    # The certificates that come with the libraries, and those of Windows: some antivirus programs
+    # look into every connection, and only Windows knows the one they sign with.
+    trusted = ssl.create_default_context(cafile=certifi.where())
+    trusted.load_default_certs()
+    how = {"verify": trusted, "timeout": httpx.Timeout(60, connect=10), "follow_redirects": False, "limits": httpx.Limits(max_connections=6)}
+    try:
+        return httpx.Client(**how)
+    except Exception as error:  # a proxy set in this PC of a kind that it cannot use
+        log.warning("going without the proxy: %s", error)
+        return httpx.Client(**how, trust_env=False)
+
+
 class Source:
     def __init__(self, folder: Path):
         self.raw = folder / "raw"
@@ -42,13 +57,10 @@ class Source:
         self.meta_path = self.raw / "_meta.json"
         self.arrived: dict[str, tuple[str | None, bytes]] = {}  # part of a download that did not end yet
         self.silent = 0.0  # until when not to ask for pictures: their server did not answer
+        self.absent: set[str] = set()  # pictures that the host does not have
         self.fresh: dict[str, tuple[str | None, bytes]] = {}  # downloaded and not saved yet: name -> its tag and what came
         self.damaged: set[str] = set()  # saved files that cannot be read, to be asked for again
-        self.client = httpx.Client(
-            timeout=httpx.Timeout(60, connect=10),
-            follow_redirects=False,
-            limits=httpx.Limits(max_connections=6),
-        )
+        self.client = connect()
 
     def meta(self) -> dict:
         try:
@@ -133,7 +145,7 @@ class Source:
 
     def image(self, key: str) -> Path | None:
         """A cached picture; fetched once, from the asset host only."""
-        if not IMAGE_KEY.match(key):
+        if not IMAGE_KEY.fullmatch(key):
             return None
         target = self.images / key
         if target.exists():
@@ -149,6 +161,8 @@ class Source:
             return None
         kind = response.headers.get("content-type", "")
         if response.status_code != 200 or not kind.startswith("image/"):
+            if response.status_code in (403, 404, 410):
+                self.absent.add(key)  # there is none, and asking again will not help
             return None
         try:
             write_atomic(target, response.content)

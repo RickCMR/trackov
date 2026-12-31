@@ -52,3 +52,4 @@
 .wedge .cream { background: var(--p); }
 .fill { position: absolute; inset: 0; z-index: 8; }
 .covering { background: var(--k); }
+@media (max-width: 1200px) { .bill-of .says { font-size: 15px; } }

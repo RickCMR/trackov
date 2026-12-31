@@ -168,14 +168,14 @@ def test_a_picture_that_cannot_be_read_does_not_stop_the_rest(desk):
 
 
 def test_the_name_of_a_screenshot_says_where_you_were():
-    at, ahead = stood("2026-09-04[18-33]_7.86, 38.06, -27.57_-0.03307, -0.13322, 0.00384, -0.99053_21.87 (0).png")
-    assert at == (7.86, 38.06, -27.57) and ahead[1] > .9 and .2 < ahead[0] < .35  # some 15 degrees to the right of +z
+    at, ahead = stood("2026-05-14[20-15]_12.5, 3.25, -40.75_-0.03, -0.13, 0.004, -0.99_21.5 (0).png")
+    assert at == (12.5, 3.25, -40.75) and ahead[1] > .9 and .2 < ahead[0] < .35  # some 15 degrees to the right of +z
     look = lambda *turn: [round(v, 2) for v in stood(f"a_1, 2, 3_{', '.join(map(str, turn))}_0 (0).png")[1]]
     assert look(0, .70711, 0, .70711) == [1, 0] and look(0, 1, 0, 0) == [0, -1]
     assert look(.70711, 0, 0, .70711) == look(-.70711, 0, 0, .70711) == [0, 1]  # at your feet, and at the sky
     assert stood("a_1,5, 2, -3,25_0, 0, 0, 1_0 (0).png")[0] == (1.5, 2, -3.25)
     assert stood("a_1, 2, 3_0, 0, 0, 0_0 (0).png") == ((1, 2, 3), None)
-    assert stood("2026-09-04[18-33] (0).png") is None and stood("Captura de pantalla 2026-05-14 101010.png") is None
+    assert stood("2026-05-14[20-15] (0).png") is None and stood("Captura de pantalla 2026-05-14 101010.png") is None
 
 
 def test_a_screenshot_in_raid_is_not_for_counting(tmp_path, catalog, monkeypatch):
@@ -188,7 +188,7 @@ def test_a_screenshot_in_raid_is_not_for_counting(tmp_path, catalog, monkeypatch
     app.stock.start()
     time.sleep(.1)
     app.stock.pictures.mkdir()
-    name = "2026-09-04[18-33]_{}, 1.6, 20_0, 0, 0, 1_21.87 (0).png"
+    name = "2026-05-14[20-15]_{}, 1.6, 20_0, 0, 0, 1_21.5 (0).png"
     first = app.stock.pictures / name.format(100)
     first.write_bytes(picture())
     os.utime(first, (now - 60,) * 2)

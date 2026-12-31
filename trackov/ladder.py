@@ -68,7 +68,8 @@ class Ladder:
         goal, total = self.steps[trader][step - 1]["standing"], self.p.standing(trader)
         rows, taken = [], set()
         pays = {q: sum(n for t, n in task["rewards"]["standing"] if t == trader) for q, task in self.c.tasks.items()}
-        order = sorted((q for q, n in pays.items() if n > 0 and quests[q]["status"] not in OVER and self.asks[q].get(trader, 0) < step),
+        gone = self.p.gone(quests)
+        order = sorted((q for q, n in pays.items() if n > 0 and q not in gone and quests[q]["status"] not in OVER and self.asks[q].get(trader, 0) < step),
                        key=lambda q: (quests[q]["status"] != "open", self.c.tasks[q]["opens_at"], len(self.before[q])))
         for q in order:
             if total >= goal - 1e-9:

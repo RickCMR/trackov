@@ -1,4 +1,4 @@
-import { h, redraw, glyph, duration, plural, list } from './dom.js';
+import { h, redraw, released, glyph, duration, plural, list } from './dom.js';
 import { enter, travel, move } from './motion.js';
 import { game, get, post, tell } from './data.js';
 import { pick, empty } from './parts.js';
@@ -18,14 +18,15 @@ const counts = r => r.outcome !== 'cut';
 const amended = new Set();
 const day = t => new Date(t * 1000).toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' });
 const time = t => new Date(t * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const length = r => (r.ended || Date.now() / 1000) - r.started;
+const adrift = r => !r.ended && Date.now() / 1000 - r.started > 5400; // no raid lasts that long: its log went away before it ended
+const length = r => (adrift(r) ? 0 : (r.ended || Date.now() / 1000) - r.started);
 const mapName = r => game.maps[r.map]?.name || (r.map === 'ground-zero-tutorial' ? 'Tutorial' : r.map ? r.map.replaceAll('-', ' ') : 'Unknown map');
 
 const place = r => (r.map === 'ground-zero-tutorial' ? 'ground-zero' : r.map);
 
 async function save(r, change) {
   Object.assign(r, change);
-  try { raids = (await post('/api/raid', { id: r.id, outcome: r.outcome, note: r.note, side: r.side })).raids; drawSide(); drawList(false); } catch (error) { tell('error', error.message); }
+  try { raids = (await post('/api/raid', { id: r.id, outcome: r.outcome, note: r.note, side: r.side })).raids; await released(); if (root?.isConnected) { drawSide(); drawList(false); } } catch (error) { tell('error', error.message); }
 }
 
 // Out of the journal, with a way back for a while.
@@ -56,7 +57,7 @@ function drawSide() {
 function drawList(first) {
   const note = document.activeElement; // not :focus, which stops matching when you go back to the game with a note half written
   if (!first && note?.matches('.trip-row input') && main.contains(note)) { // you are writing: the list waits
-    if (!note.dataset.waits) { note.dataset.waits = '1'; note.addEventListener('blur', () => { delete note.dataset.waits; setTimeout(() => root?.isConnected && drawList(false)); }, { once: true }); }
+    if (!note.dataset.waits) { note.dataset.waits = '1'; note.addEventListener('blur', () => { delete note.dataset.waits; setTimeout(() => released().then(() => root?.isConnected && drawList(false))); }, { once: true }); }
     return;
   }
   if (!raids.length) { main.replaceChildren(empty('No raids yet', game.logs ? 'Play one. The journal reads the game’s own logs and fills itself in.' : 'The journal fills itself in from the game’s logs, and the game was not found. You can show me its folder in Profile.', null, 'end-of-the-line')); return; }
@@ -71,9 +72,9 @@ function drawList(first) {
       const cut = !counts(r);
       return h('div.trip-row', { 'data-id': r.id, 'data-side': r.side, 'data-cut': cut || null }, h('span.when', time(r.started)), h('span.bead'), h('span.name.marked', mark(place(r), 26), mapName(r)),
         h('button.which-side', { 'data-k': `side-${r.id}`, title: r.side ? `Change to ${SIDES[other]}` : 'The logs do not say. Click to choose', 'aria-label': `Side: ${SIDES[r.side] || 'unknown'}. Change it`, onclick: () => save(r, { side: other }) }, SIDES[r.side] || 'Side?'),
-        h('span.n', r.ended ? duration(length(r)) : h('b.now', 'In raid')),
-        h('span.ended', cut && !amended.has(r.id) ? h('button.cut', { 'data-k': `cut-${r.id}`, title: 'The game closed before the raid was over, so it kept nothing of it. Not counted here either. Click if it did end', onclick: () => { amended.add(r.id); drawList(false); } }, 'Cut short') : r.ended && pick([['survived', 'Survived'], ['ran', 'Ran'], ['died', 'Died']], r.outcome, outcome => save(r, { outcome: r.outcome === outcome ? null : outcome }), `end-${r.id}`)), note,
-        r.ended && h('button.step.away', { 'data-k': `gone-${r.id}`, 'aria-label': `Remove ${mapName(r)}, ${time(r.started)}`, title: 'Remove this raid', onclick: () => remove(r) }, glyph('cross')));
+        h('span.n', r.ended ? duration(length(r)) : adrift(r) ? h('span', { title: 'The logs do not say when it ended' }, '?') : h('b.now', 'In raid')),
+        h('span.ended', cut && !amended.has(r.id) ? h('button.cut', { 'data-k': `cut-${r.id}`, title: 'The game closed before the raid was over, so it kept nothing of it. Not counted here either. Click if it did end', onclick: () => { amended.add(r.id); drawList(false); } }, 'Cut short') : (r.ended || adrift(r)) && pick([['survived', 'Survived'], ['ran', 'Ran'], ['died', 'Died']], r.outcome, outcome => save(r, { outcome: r.outcome === outcome ? null : outcome }), `end-${r.id}`)), note,
+        (r.ended || adrift(r)) && h('button.step.away', { 'data-k': `gone-${r.id}`, 'aria-label': `Remove ${mapName(r)}, ${time(r.started)}`, title: 'Remove this raid', onclick: () => remove(r) }, glyph('cross')));
     }), turnedIn.length > 0 && h('p.soft.turned', told(turnedIn.map(c => c.label))));
   }));
   if (first) { fill(); enter(main.querySelectorAll('.trip-row'), { step: 24 }); } else travel(main, fill);
@@ -82,6 +83,7 @@ function drawList(first) {
 async function load(first) {
   try {
     [{ raids }, history] = await Promise.all([get('/api/raids'), get('/api/history')]);
+    await released();
     if (!root?.isConnected) return;
     for (const r of raids) if (!r.side && live?.id === r.id) r.side = live.side;
     drawSide(); drawList(first);

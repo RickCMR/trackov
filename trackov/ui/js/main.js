@@ -288,8 +288,14 @@ function start() {
   go(PAGES[last] ? last : 'wall'); // the wall when you open the app, the page you were on when the data changes
 }
 
+function again() { closeOver?.(true); page?.leave?.(); stage.replaceChildren(); here = page = root = null; start(); }
+
 watch((kind, detail) => {
-  if (kind === 'state') { lights(); counts(); if (you.profile.ready && page) page.update?.(detail); }
+  if (kind === 'state') {
+    lights(); counts();
+    if (you.profile.ready && page) page.update?.(detail);
+    else if (page) again(); // undone back to before the first shift
+  }
   else if (kind === 'moved') announce(detail);
   else if (kind === 'prices') { if (you.profile?.ready) { counts(); page?.prices?.(); } }
   else if (kind === 'raid') { raid.raid(detail); if (page !== raid) page?.raid?.(detail); } // the map has to know even from another page
@@ -300,7 +306,7 @@ watch((kind, detail) => {
   else if (kind === 'error') note([h('b', 'That did not work.'), h('span', detail)]);
   else if (kind === 'note') note(detail);
   else if (kind === 'counting') shown.invitation?.close(true); // it has been taken up
-  else if (kind === 'catalog') { closeOver?.(true); page?.leave?.(); stage.replaceChildren(); here = page = root = null; start(); }
+  else if (kind === 'catalog') again();
 });
 
 addEventListener('keydown', e => {

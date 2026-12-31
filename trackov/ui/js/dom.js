@@ -46,6 +46,17 @@ export function redraw(node, ...children) {
   return node;
 }
 
+// A button that is replaced between press and release loses its click, so what draws a page again waits here for the finger.
+let pressed = null;
+addEventListener('pointerdown', () => {
+  pressed ??= new Promise(free => {
+    const end = () => setTimeout(() => { pressed = null; free(); }); // the click comes right after the release
+    addEventListener('pointerup', end, { once: true, capture: true }); addEventListener('pointercancel', end, { once: true, capture: true });
+    setTimeout(end, 1500); // dragging a map is no reason to wait for longer
+  });
+}, true);
+export const released = () => pressed || Promise.resolve();
+
 const paths = {
   plus: 'M6 1v10M1 6h10', minus: 'M1 6h10', check: 'M1.5 6.5 4.7 10 10.5 2.5', cross: 'M2 2l8 8M10 2l-8 8',
   search: 'M7.6 7.6 11 11M8.5 4.8a3.7 3.7 0 1 1-7.4 0 3.7 3.7 0 0 1 7.4 0Z', back: 'M7.5 1.5 3 6l4.5 4.5',

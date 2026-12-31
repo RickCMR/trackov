@@ -203,6 +203,7 @@ class Stock:
         panels = reader.read(rgb)
         scale = reader.scale
         for n, panel in enumerate(panels):
+            panel.shots = frozenset([shot.id])
             for f in panel.things:
                 f.shot = shot.id
                 f.id = f"{shot.id}-{n}-{f.at[0]}-{f.at[1]}"
@@ -221,6 +222,7 @@ class Stock:
                 for p in panels for f in p.things
             ]
             return {
+                "parts": sum(p.stash for p in panels),  # more than one if some pictures of the stash show no rows in common
                 "open": self.open, "step": self.step, "letters": self.kit.ready, "things": things,
                 "watching": bool(self.pictures), "waiting": len(self.recent()),
                 "shots": [{"id": s.id, "name": s.name, "state": s.state, "things": sum(len(p.things) for p in s.panels), "stash": any(p.stash for p in s.panels)} for s in self.shots],

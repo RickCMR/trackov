@@ -7,11 +7,12 @@ comerciantes y diario de raids. Sigue tus raids y misiones solo, leyendo los log
 
 ## Instalar
 
-Hace falta Windows 10 u 11 de 64 bits. No hace falta saber programar, ni tener Python, ni permisos de administrador.
+Hace falta Windows 10 u 11 de 64 bits y 1 GB libre. No hace falta saber programar, ni tener Python, ni permisos de administrador.
 
 1. En la página del repositorio, **Code → Download ZIP**.
-2. Extrae el ZIP entero en una carpeta donde se vaya a quedar (por ejemplo, Documentos). No lo abras desde dentro del ZIP.
-3. Doble clic en **`Install.cmd`**. Si Windows avisa de que viene de internet, «Más información» y «Ejecutar de todas formas».
+2. Clic derecho en el ZIP → Propiedades → marca **Desbloquear**, si aparece. Así Windows no se queja de que viene de internet.
+3. Extrae el ZIP entero en una carpeta donde se vaya a quedar, fuera de OneDrive: por ejemplo, `C:\Trackov`. No lo abras desde dentro del ZIP.
+4. Doble clic en **`Install.cmd`**. Si Windows avisa de todos modos, «Más información» y «Ejecutar de todas formas».
 
 Tarda unos minutos la primera vez: prepara Python y las librerías en la propia carpeta, crea el acceso directo **Trackov** (en la carpeta y en
 el escritorio) y lo abre. Trackov descarga entonces los datos del juego y te pregunta bando, edición, nivel, prestigio y mapas.
@@ -25,7 +26,11 @@ mano: al terminar una misión en Quests, se dan por hechas las que iban antes.
 
 Si no encuentra el juego (lo busca donde lo dejan el launcher oficial y Steam), pulsa «Show me the game folder» en Profile y elige su carpeta.
 
-**Actualizar:** cierra Trackov, descarga el ZIP otra vez, cópialo encima de la carpeta y vuelve a abrir `Install.cmd`. Tu progreso está en `data` y no se toca.
+**Actualizar:** cierra Trackov, descarga el ZIP otra vez y extráelo aparte. Copia lo que hay dentro de su carpeta (`Install.cmd`, `trackov`,
+`setup`…) encima de la tuya, reemplazando todo, y vuelve a abrir `Install.cmd`. Tu progreso está en `data` y no se toca.
+
+**Si algo falla:** `Install.cmd` también repara, y volver a abrirlo no borra nada. Si Trackov no arranca, dice por qué, y el detalle queda en
+`data\trackov.log`. Si tu antivirus le quita archivos, permite la carpeta.
 
 **Quitar:** borra la carpeta y el acceso directo del escritorio.
 
@@ -34,6 +39,8 @@ Si no encuentra el juego (lo busca donde lo dejan el launcher oficial y Steam), 
 - Lee los **logs** del juego, sus **ficheros instalados** (para dibujar los mapas) y las **capturas** que haces con Impr Pant. Solo lectura.
 - No toca el proceso del juego, ni su memoria, ni su red, ni pone nada encima de la pantalla. No dice dónde está nadie en tu raid.
 - Todo se queda en tu PC, en la carpeta `data`. No hay cuentas ni estadísticas. A internet solo sale para descargar datos e imágenes de tarkov.dev.
+  Los enlaces a la wiki se abren en tu navegador. `Install.cmd` descarga Python y las librerías de GitHub y PyPI, y la ventana usa el motor
+  de Microsoft Edge que trae Windows, que hace sus propias conexiones.
 - Es un proyecto personal, sin relación con Battlestate Games. Escape from Tarkov es suyo. Los datos de misiones, objetos y precios son de
   [tarkov.dev](https://tarkov.dev).
 
@@ -67,7 +74,8 @@ brasa y las fotos atenuadas. Se recuerda al cerrar y no cuenta como un cambio qu
 
 ## Datos
 
-- Tu progreso está en `data/progress.db`. Copia ese archivo, con Trackov cerrado, para tener una copia de seguridad.
+- Tu progreso está en `data/progress.db`. Copia ese archivo, con Trackov cerrado, para tener una copia de seguridad. Para volver a ella, cierra
+  Trackov, borra los archivos de `data` que empiecen por `progress.db` y pon la copia en su sitio.
 - Misiones, objetos y precios vienen de la API de tarkov.dev y se guardan en `data/raw`, así que también abre sin conexión.
 - Las capturas que haces con Impr Pant (`Documentos\Escape from Tarkov\Screenshots`) también se leen: para contar lo que tienes
   y, si las haces en raid, para situarte en el mapa. Para esto basta el nombre del archivo, donde el juego escribe tu posición.
@@ -126,7 +134,8 @@ plano de relieve.
 Junto al mapa, Raid enumera qué llevar, los objetivos de ese mapa y, debajo, lo que cuenta en cualquiera, las misiones que ya puedes
 entregar («Ready to hand in») y las que no necesitan raid («No raid needed»).
 
-Entregar una misión o construir un nivel del refugio descuenta lo que gasta de tus recuentos. Si fue un error, «Reopen» o «One level back»
+Entregar una misión o construir un nivel del refugio descuenta lo que gasta de tus recuentos, sin contar las misiones anteriores que se den por
+hechas con ella. Si fue un error, «Reopen» o «One level back»
 lo devuelven.
 
 Quests cuenta como abiertas las seguras. Las que dependen de contadores que el juego no enseña están detrás de «more may be open»,
@@ -167,7 +176,7 @@ Lo que va dentro de un módulo del refugio, como las gráficas de la granja de B
 
 En Stash, «Count from screenshots»:
 
-- **The whole stash**: abre el alijo en el juego, haz una captura, baja dejando a la vista una o dos filas de la anterior y
+- **The whole stash**: abre el alijo en el juego, haz una captura, baja dejando a la vista unas tres filas de la anterior y
   repite hasta el final. Las capturas entran solas y las filas repetidas cuentan una vez. Al aceptar, esos pasan a ser tus recuentos.
 - **Back from a raid**: una captura de lo que traes encima; se suma a lo que ya tenías. Cuenta solo lo encontrado en raid, salvo
   que elijas «Everything I carry». Trackov lo ofrece al terminar cada raid.

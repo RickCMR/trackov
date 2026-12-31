@@ -4,6 +4,7 @@ import io
 import json
 import random
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -107,6 +108,55 @@ def test_what_you_carry_is_told_from_the_stash(reader):
     assert abs(carried - (len(p.truth) - stash)) <= 1
 
 
+@needs_data
+@needs_kit
+def test_heaps_with_the_mark_keep_their_first_digit(reader):
+    p = painter(reader, 1920, 1080, 2)
+    raw = reader.icons.c.raw["items"]["items"]
+    heaps = sorted(k for k in reader.icons.classes[1, 1][0] if 20 <= (raw[k].get("stackMaxSize") or 1) <= 100)
+    p.fill(random.Random(2).sample(heaps, 100), 1264, 74, 10, 10)
+    found = [f for q in reader.read(p.pixels) for f in q.things]
+    wrong = [(t["count"], f.count) for t in p.truth for f in found if abs(f.x - t["x"]) < 4 and abs(f.y - t["y"]) < 4 and f.count != t["count"] and f.counted]
+    assert len(p.truth) == 100 and sum(t["fir"] for t in p.truth) > 25
+    assert not wrong and sum(not f.counted for f in found) <= 8
+
+
+@needs_data
+@needs_kit
+def test_what_cannot_be_read_is_asked(reader, monkeypatch):
+    p = painter(reader, 1920, 1080, 3)
+    raw = reader.icons.c.raw["items"]["items"]
+    heaps = sorted(k for k in reader.icons.classes[1, 1][0] if (raw[k].get("stackMaxSize") or 1) >= 20)
+    p.fill(random.Random(3).sample(heaps, 12), 1264, 74, 10, 3)
+    def doubts():
+        return sum(not f.counted for q in reader.read(p.pixels) for f in q.things)
+    with monkeypatch.context() as m:
+        m.setattr(reader, "_numbers", lambda grey, stacks, k: [setattr(f, "counted", False) for f in stacks])
+        m.setattr(reader, "_learn_names", lambda *_: None)
+        assert doubts() == 12                                 # neither names nor numbers
+    monkeypatch.setitem(reader.kit.__dict__, "ready", False)  # the game is not on this computer
+    assert doubts() == 12
+
+
+@needs_data
+@needs_kit
+def test_reads_a_grid_that_starts_right_at_the_edge(reader):
+    """Scrolling leaves the cells at any height, also at a whole number of them from the top."""
+    p = painter(reader, 1920, 1080, 6)
+    p.fill(some(reader, 6, 60), 20 * CELL, CELL, 10, 12)
+    result = compare(reader, p.truth, reader.read(p.pixels))
+    assert result["right"] > .95 and not result["lies"]
+
+
+@needs_data
+@needs_kit
+def test_reads_a_wide_piece_of_a_picture(reader):
+    p = painter(reader, 2560, 1440, 8)
+    p.fill(some(reader, 8, 90), 1264, 137, 10, 12)
+    result = compare(reader, p.truth, reader.read(p.pixels[100:1300, 700:2560]), (525, 75))  # 1860 x 1200: it could be a whole screen
+    assert result["right"] > .95 and not result["lies"]
+
+
 # Several pictures ----------------------------------------------------------------
 
 
@@ -128,6 +178,32 @@ def test_the_same_picture_twice_counts_once():
     assert sum(len(p.things) for p in join([box(rows), box(rows)])) == 6
     pockets = Panel(0, 0, 4, 1, [Found("a", 0, 0, 1, 1, .9, at=(0, 0))])
     assert len(join([pockets, pockets])) == 1
+
+
+def test_a_scrolled_stash_links_over_a_cut_row():
+    """The row at the edge shows half of its things: there is no telling what they are, and that is not against it."""
+    rows = [[f"{r}{c}" for c in range(10)] for r in range(26)]
+    above, below = box(rows[:14]), box(rows[11:26])
+    above.things = [f for f in above.things if f.at[1] < 13 or f.at[0] < 4]              # most of the last row is not seen
+    above.things += [Found("", 0, 0, 1, 1, 0, sure=False, at=(c, 13)) for c in (5, 6)]  # or not recognised
+    whole = join([above, below])
+    assert len(whole) == 1 and len(whole[0].things) == 260 and all(f.item for f in whole[0].things)
+    assert len(join([box(rows[:10]), box(rows[10:20])])) == 2  # nothing in common
+
+
+def test_two_boxes_with_the_same_are_two():
+    def case(shot):
+        return replace(box([["ammo"] * 4] * 3, stash=False), columns=4, shots=frozenset([shot]))
+    assert sum(len(p.things) for p in join([case(1), case(1)])) == 24
+    assert sum(len(p.things) for p in join([case(1), case(1), case(2), case(2)])) == 24
+    assert sum(len(p.things) for p in join([case(1), case(2)])) == 12
+
+
+def test_a_pouch_seen_again_counts_once():
+    def pouch(shot, item, x, others=()):
+        return Panel(x, 40, 1, 1, [Found(item, x, 40, 1, 1, .9, others=list(others))], shots=frozenset([shot]))
+    seen = join([pouch(1, "salewa", 700), pouch(1, "bandage", 770), pouch(2, "ifak", 701, ["salewa"]), pouch(2, "splint", 770)])
+    assert [f.item for p in seen for f in p.things] == ["salewa", "bandage", "splint"]
 
 
 def test_different_boxes_add_up():
@@ -158,10 +234,33 @@ def test_only_new_things_are_learnt(reader, tmp_path):
     kept["c_1x1"][0] = 1, 2, 3  # and this one has another colour behind it now
     np.savez(tmp_path / "icons.npz", **kept)
     source = Source(DATA)
-    source.image = lambda key: None  # nothing to download in a test
+    source.image = lambda key: source.absent.add(key)  # there is nothing to download
     icons, steps = Icons(whole.c, source, tmp_path), []
     icons.load(lambda done, total: steps.append((done, total)))
     assert steps[-1] == (21 + len(icons.missing()), 21 + len(icons.missing()))
     assert all(np.array_equal(icons.classes[size][1], rows_) and icons.classes[size][0] == some_ for size, (some_, rows_) in whole.classes.items())
     again = Icons(whole.c, source, tmp_path)
     again.load(lambda *_: pytest.fail("they were learnt already"))
+
+
+@needs_data
+@needs_kit
+def test_pictures_that_failed_are_asked_for_again(reader, tmp_path):
+    """A few may be missing, but not for ever: they are not the same as those that do not exist."""
+    whole, gone = reader.icons, "one that failed"
+    (tmp_path / "icons.npz").write_bytes((DATA / "reader" / "icons.npz").read_bytes())
+    asked = []
+    def load(answer):
+        source = Source(DATA)
+        source.image = lambda key: (asked.append(key), answer(source, key))
+        icons = Icons(whole.c, source, tmp_path)
+        icons.stamp = gone  # something changed, so it looks at what it lacks
+        icons.load()
+    if not whole.missing():
+        pytest.skip("every picture is here")
+    load(lambda source, key: None)
+    first, asked[:] = len(asked), []
+    load(lambda source, key: source.absent.add(key))
+    assert first and len(asked) == first
+    asked.clear()
+    load(lambda source, key: pytest.fail("those do not exist"))

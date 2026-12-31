@@ -741,6 +741,9 @@ kbd { font: inherit; font-weight: 600; display: inline-block; padding: 1px 10px 
 
 @media (max-width: 1580px) {
   .round { grid-template-columns: minmax(170px, 1fr) 80px 102px 200px minmax(236px, 1.1fr); gap: 14px; }
+  .wearable[data-kind="armor"] { grid-template-columns: minmax(160px, 1.2fr) 66px 218px 64px 58px minmax(130px, 1fr); }
+  .wearable[data-kind="bag"] { grid-template-columns: minmax(170px, 1.2fr) 96px 58px 64px 58px minmax(130px, 1fr); }
+  .with-sheet .quest-row { grid-template-columns: 14px minmax(130px, 1.2fr) minmax(0, 1fr) 56px; } .with-sheet .quest-row .n.soft { display: none; }
   .round:not(.wearable) .sellers { grid-template-columns: 22px 84px 40px 62px; gap: 3px 8px; } .round .sellers .proviso { grid-column: 2 / -1; margin-bottom: 3px; }
 }
 @media (max-width: 1320px) {
@@ -770,8 +773,6 @@ kbd { font: inherit; font-weight: 600; display: inline-block; padding: 1px 10px 
   .track-row .cartridge { scale: .74; transform-origin: 0 50%; }
   .dest { grid-template-columns: 24px minmax(0, 1fr) auto; padding-right: 10px; } .dest .mark-of { width: 24px; }
   .dest .name { font-size: 18px; } .idle ~ .dest .name { font-size: 15px; }
-  .wearable[data-kind="armor"] { grid-template-columns: minmax(160px, 1.2fr) 66px 218px 64px 58px minmax(130px, 1fr); }
-  .wearable[data-kind="bag"] { grid-template-columns: minmax(170px, 1.2fr) 96px 58px 64px 58px minmax(130px, 1fr); }
   .track-row.marked:not(:has([data-shells], .badge)) { grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 10px; }
   :is(.quests, .traders) .track-row .n { font-size: 14px; } :is(.quests, .traders) .track-row .name { font-size: 16px; }
   .quests.with-sheet .word { display: none; }
@@ -779,6 +780,9 @@ kbd { font: inherit; font-weight: 600; display: inline-block; padding: 1px 10px 
   .quest-row { grid-template-columns: 14px minmax(140px, 1.2fr) minmax(0, 1fr) 56px; }
   .quest-row .n.soft { display: none; }
   .main { padding-inline: 26px; }
+}
+@media (max-width: 1420px) {
+  .with-sheet .quest-row { grid-template-columns: 14px minmax(110px, 1.35fr) minmax(0, 1fr); } .with-sheet .quest-row > .n { display: none; }
 }
 @media (max-width: 1200px) {
   .poster { --wide: 100%; height: auto; margin-bottom: 26px; }

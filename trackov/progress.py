@@ -68,7 +68,7 @@ class Progress:
 
     def earned(self, trader: str) -> float:
         """The reputation that the finished quests gave."""
-        return sum(n for q, mark in self.s.group("quest:").items() if mark == "done" and q in self.c.tasks
+        return sum(n for q, mark in self.s.group("quest:").items() if mark == "done" and q in self.c.tasks and not self.for_others(q)
                    for t, n in self.c.tasks[q]["rewards"]["standing"] if t == trader)
 
     def standing(self, trader: str) -> float:
@@ -98,7 +98,7 @@ class Progress:
         level, prestige = self.s.get("profile:level", 1), self.s.get("profile:prestige", 0)
         finished = defaultdict(int)
         for key, mark in marks.items():
-            if mark == "done" and key in self.c.tasks:
+            if mark == "done" and key in self.c.tasks and not self.for_others(key):
                 finished[self.c.tasks[key]["trader"]] += 1
         out = {}
 
@@ -119,11 +119,11 @@ class Progress:
             t = self.c.tasks[key]
             mark = marks.get(key)
             state = out[key] = {"status": "locked", "why": []}
+            if self.for_others(key):  # whatever was noted before you chose a side
+                state["status"] = "other"
+                return state
             if mark in ("done", "failed"):
                 state["status"] = mark
-                return state
-            if self.for_others(key):
-                state["status"] = "other"
                 return state
             if mark == "active":
                 state.update(status="open", accepted=True)
@@ -164,9 +164,13 @@ class Progress:
             visit(key)
         return out
 
+    def gone(self, quests: dict) -> set[str]:
+        """The quests that what you finished put out of reach for good."""
+        return {lost for key, state in quests.items() if state["status"] == "done" for lost in self.c.tasks[key]["lost"]}
+
     # Changes -------------------------------------------------------------
 
-    def set_quest(self, key: str, status: str | None, source: str = "you", with_earlier: bool = True, gifts: list | None = None) -> dict:
+    def set_quest(self, key: str, status: str | None, source: str = "you", with_earlier: bool = True, gifts: list | None = None, at: float | None = None) -> dict:
         """Marks a quest and everything that follows from it. Returns what moved.
         `gifts` are the things that came with it: (item, found in raid, how many)."""
         task = self.c.tasks[key]
@@ -175,6 +179,7 @@ class Progress:
         spent: dict = defaultdict(int)
         either: list[str] = []  # earlier quests that may have ended well or badly
         given = self.s.group("obj:")
+        history = at is not None and at < self.s.born()  # the counts came after it, so it took nothing from them
 
         def mark(quest: str) -> str | None:
             return values.get(f"quest:{quest}") or self.s.get(f"quest:{quest}")
@@ -183,6 +188,8 @@ class Progress:
             for need in self.c.tasks[quest]["after"] if with_earlier else ():
                 if mark(need["task"]) in ("done", "failed") or self.for_others(need["task"]):
                     continue
+                if mark(need["task"]) == "active" and "active" in need["status"]:
+                    continue  # accepted is all it takes, and it may still be under way
                 if "failed" in need["status"] and "complete" in need["status"]:
                     either.append(need["task"])
                 elif "active" in need["status"] and (status == "active" or "complete" not in need["status"]):
@@ -200,14 +207,15 @@ class Progress:
             values[f"quest:{quest}"] = "done"
             t = self.c.tasks[quest]
             earlier(quest)
-            for o in wanted(t):
+            for o in wanted(t) if quest == key and not history else ():  # when the earlier ones took their things, nobody knows
                 if len(o["items"]) == 1:
                     spent[o["items"][0], o["fir"]] += o["count"] - (min(o["count"], given.get(o["id"], 0)) if o["type"] in GIVEN else 0)
             for trader in t["rewards"]["traders"]:
                 if trader in self.c.traders and not self.loyalty(trader):
                     values[f"trader:{trader}"] = 1
             for other in self.c.tasks.values():
-                if quest in other["fails"] and mark(other["id"]) != "done":
+                # Only one of two rivals can end well. Your word goes before what was noted earlier.
+                if quest in other["fails"] and (mark(other["id"]) != "done" or source == "you" and quest == key):
                     values[f"quest:{other['id']}"] = "failed"
 
         def settle() -> None:
@@ -226,8 +234,7 @@ class Progress:
             settle()
             label = f"Completed {task['name']}"
             left = self._hand_over(spent)
-            if [q for q, v in values.items() if q.startswith("quest:") and v == "done"] == [f"quest:{key}"]:  # all of it went to this one
-                values[f"took:{key}"] = {k: self.s.get(k, 0) - (n or 0) for k, n in left.items()} or None
+            values[f"took:{key}"] = {k: self.s.get(k, 0) - (n or 0) for k, n in left.items()} or None
             values.update(left)
         else:
             if status == "active":  # whoever accepts it has done what comes before. When, and with which things, nobody knows
@@ -247,12 +254,16 @@ class Progress:
             for quest in [q.removeprefix("quest:") for q, v in values.items() if q.startswith("quest:") and v in ("active", "done")]:
                 if not self.loyalty(self.c.tasks[quest]["trader"]):
                     values.setdefault(f"trader:{self.c.tasks[quest]['trader']}", 1)
-            if source == "game" and task["level"] > self.s.get("profile:level", 1):
-                values["profile:level"] = task["level"]
+            if source == "game":  # what the quest asks for, you had
+                if task["level"] > self.s.get("profile:level", 1):
+                    values["profile:level"] = task["level"]
+                for need in task["loyalty"]:
+                    if need["trader"] in self.c.traders and self.loyalty(need["trader"]) < need["level"]:
+                        values[f"trader:{need['trader']}"] = need["level"]
         for item, fir, count in gifts or ():
             thing = f"have:{item}:{int(fir)}"
             values[thing] = (values[thing] or 0 if thing in values else self.s.get(thing, 0)) + count
-        change = self.s.change(label, values, source)
+        change = self.s.change(label, values, source, at)
         after = self.quests()
         moved = [q for q in after if after[q]["status"] != before[q]["status"]]
         return {
@@ -371,8 +382,9 @@ class Progress:
             row["need"] += count
             row["for"].append({**source, "count": count})
 
+        gone = self.gone(quests)
         for key, state in quests.items():
-            if state["status"] in ("done", "failed", "other"):
+            if state["status"] in ("done", "failed", "other") or key in gone:
                 continue
             t = self.c.tasks[key]
             karma = [w for w in state["why"] if w["kind"] == "karma"]
